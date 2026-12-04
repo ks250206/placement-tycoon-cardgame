@@ -5,13 +5,13 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { controls, effectHints, phases, turnName, sameSet } from "./board/presentation.ts";
 
 interface Props {
-  game: PlayerView;
+  game: PlayerView | null;
   options: LegalAction[];
   choose: (action: Action) => void;
   fast: boolean;
   toggleFast: () => void;
   save: () => void;
-  restart: () => void;
+  start: () => void;
   onPause: (value: boolean) => void;
   onReady: (value: boolean) => void;
 }
@@ -30,7 +30,7 @@ export default function BoardTable({
   fast,
   toggleFast,
   save,
-  restart,
+  start,
   onPause,
   onReady,
 }: Props) {
@@ -50,29 +50,30 @@ export default function BoardTable({
   const [selection, setSelection] = useState<{ game: PlayerView; ids: string[] } | null>(null),
     [giftState, setGiftState] = useState<PlayerView | null>(null),
     [inspected, setInspected] = useState<string | null>(null);
-  const selected = selection?.game === game ? selection.ids : empty,
-    gift = giftState === game;
-  const model = useMemo<BoardModel>(
-    () => ({
-      flat,
-      zoom,
-      group,
-      page,
-      index,
-      fast,
-      selected,
-      gift,
-      inspected,
-      options,
-      buttons: controls(game, options, selected, gift),
-      effects: effectHints(game, options, selected),
-      gifts: gift
-        ? options.filter(
-            (a): a is PlayAction & { label: string } =>
-              a.type === "play" && !!a.gift && sameSet(a.ids, selected),
-          )
-        : [],
-    }),
+  const selected = selection && selection.game === game ? selection.ids : empty,
+    gift = Boolean(game && giftState === game);
+  const model = useMemo<BoardModel | null>(
+    () =>
+      game && {
+        flat,
+        zoom,
+        group,
+        page,
+        index,
+        fast,
+        selected,
+        gift,
+        inspected,
+        options,
+        buttons: controls(game, options, selected, gift),
+        effects: effectHints(game, options, selected),
+        gifts: gift
+          ? options.filter(
+              (a): a is PlayAction & { label: string } =>
+                a.type === "play" && !!a.gift && sameSet(a.ids, selected),
+            )
+          : [],
+      },
     [game, options, flat, zoom, group, page, index, fast, selected, gift, inspected],
   );
   useEffect(() => {
@@ -103,7 +104,8 @@ export default function BoardTable({
   useLayoutEffect(() => {
     if (status !== "ready" || !renderer.current) return;
     try {
-      renderer.current.update(game, model);
+      if (game && model) renderer.current.update(game, model);
+      else renderer.current.showTitle(page === "help" ? "help" : "title");
     } catch (e) {
       console.error("3D盤面を描画できません", e);
       renderer.current.destroy();
@@ -111,7 +113,7 @@ export default function BoardTable({
       setStatus("fallback");
       onReady(false);
     }
-  }, [game, model, status, onReady]);
+  }, [game, model, page, status, onReady]);
   function open(value: Page | null) {
     setPage(value);
     setIndex(0);
@@ -136,6 +138,7 @@ export default function BoardTable({
       return;
     }
     if ("pick" in cmd) {
+      if (!game) return;
       const ids = selected.includes(cmd.pick)
         ? selected.filter((id) => id !== cmd.pick)
         : game.phase === "scout"
@@ -185,12 +188,12 @@ export default function BoardTable({
       case "save":
         save();
         break;
-      case "restart":
+      case "start":
         open(null);
         setSelection(null);
         setInspected(null);
         setGroup(0);
-        restart();
+        start();
         break;
     }
   }
@@ -219,9 +222,10 @@ export default function BoardTable({
   return (
     <main
       className="game"
-      aria-label="Placement Tycoon ゲーム卓"
-      data-phase={game.phase}
-      data-turn={game.active}
+      aria-label={game ? "Placement Tycoon ゲーム卓" : "Placement Tycoon タイトルメニュー"}
+      data-screen={game ? "game" : page === "help" ? "help" : "title"}
+      data-phase={game?.phase}
+      data-turn={game?.active}
       onPointerDownCapture={pointerDown}
       onPointerMoveCapture={pointerMove}
       onPointerUpCapture={() => {
@@ -237,8 +241,10 @@ export default function BoardTable({
           className="inputs"
           role={page ? "dialog" : "group"}
           aria-modal={page ? true : undefined}
-          aria-describedby={page ? "folio-copy" : undefined}
-          aria-label={page ? "卓メニュー" : "ゲーム操作"}
+          aria-describedby={!game || page ? "folio-copy" : undefined}
+          aria-label={
+            game ? (page ? "卓メニュー" : "ゲーム操作") : page ? "遊び方" : "タイトルメニュー"
+          }
         >
           {targets.map((t) => (
             <button
@@ -267,11 +273,13 @@ export default function BoardTable({
           ))}
         </div>
       )}
-      <span className="sr" role="status" aria-live="polite">
-        ラウンド{game.round}、{phases[game.phase][1]}、{turnName(game)}
-        {game.phase === "match" &&
-          "、場札 " + (game.match?.top?.cards.map((c) => c.id).join("、") || "なし")}
-      </span>
+      {game && (
+        <span className="sr" role="status" aria-live="polite">
+          ラウンド{game.round}、{phases[game.phase][1]}、{turnName(game)}
+          {game.phase === "match" &&
+            "、場札 " + (game.match?.top?.cards.map((c) => c.id).join("、") || "なし")}
+        </span>
+      )}
       <span className="sr" id="folio-copy">
         {reading}
       </span>

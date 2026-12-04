@@ -1,4 +1,4 @@
-import type { Action } from "./model.ts";
+import type { Action, GameState } from "./model.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { newGame, actions, playerView, cpuAction, transition } from "./game.ts";
@@ -6,16 +6,16 @@ import BoardTable from "./BoardTable.tsx";
 import "./style.css";
 
 function App() {
-  const [game, setGame] = useState(() => newGame()),
+  const [game, setGame] = useState<GameState | null>(null),
     [fast, setFast] = useState(false);
   const [history, setHistory] = useState<Action[]>([]),
     [paused, setPaused] = useState(false),
     [ready, setReady] = useState(false);
-  const view = useMemo(() => playerView(game, 0), [game]);
-  const options = useMemo(() => (game.active === 0 ? actions(view) : []), [game, view]);
+  const view = useMemo(() => game && playerView(game, 0), [game]);
+  const options = useMemo(() => (view?.active === 0 ? actions(view) : []), [view]);
   const phaseSince = useRef({ key: "", time: 0 });
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !game) return;
     const key = game.round + "/" + game.phase;
     if (phaseSince.current.key !== key) phaseSince.current = { key, time: performance.now() };
     if (paused || game.active === 0 || game.phase === "finished") return;
@@ -33,6 +33,7 @@ function App() {
     return () => clearTimeout(timer);
   }, [game, paused, fast, ready]);
   function choose(a: Action) {
+    if (!game) return;
     const next = transition(game, a, 0);
     if (next !== game) {
       setHistory((h) => [...h, a]);
@@ -40,6 +41,7 @@ function App() {
     }
   }
   function save() {
+    if (!game) return;
     const url = URL.createObjectURL(
       new Blob([JSON.stringify({ version: 1, seed: game.seed, actions: history })], {
         type: "application/json",
@@ -59,7 +61,8 @@ function App() {
       fast={fast}
       toggleFast={() => setFast((f) => !f)}
       save={save}
-      restart={() => {
+      start={() => {
+        setPaused(false);
         setHistory([]);
         setGame(newGame());
       }}

@@ -7,6 +7,7 @@ import type {
   ScreenHit,
   Tableau,
   Target,
+  TitlePage,
 } from "./board/types.ts";
 import { refreshCanvasTexture } from "./board/texture.ts";
 import { Application, BaseTexture, utils } from "pixi.js";
@@ -530,6 +531,8 @@ export function mountTableau(
     panY = 0,
     lastDraw = 0;
   let hoveredCard: string | null = null;
+  let titlePage: TitlePage | null = null;
+  let titleLayout: ReturnType<typeof front.showTitle>;
   let clearing: (ClearingTrick & { since: number }) | null = null;
   let movingPile: Container3D;
 
@@ -587,22 +590,24 @@ export function mountTableau(
   }
   function projectTargets() {
     const { width, height } = app.screen;
-    const world: ScreenHit[] = ui.page
-      ? []
-      : layout.targets.map((t) => ({
-          ...t,
-          board: true,
-          disabled: t.disabled || (state.active !== 0 && !(t.command && "group" in t.command)),
-          corners: [
-            [0, 0],
-            [1, 0],
-            [1, 1],
-            [0, 1],
-          ].map(([a, b]) =>
-            camera.worldToScreen((t.x + t.w * a) / 100, t.height / 100, (t.z + t.h * b) / 100),
-          ),
-        }));
-    targets = [...world, ...frontLayout.hits].flatMap((t) => {
+    const world: ScreenHit[] =
+      titlePage || ui.page
+        ? []
+        : layout.targets.map((t) => ({
+            ...t,
+            board: true,
+            disabled: t.disabled || (state.active !== 0 && !(t.command && "group" in t.command)),
+            corners: [
+              [0, 0],
+              [1, 0],
+              [1, 1],
+              [0, 1],
+            ].map(([a, b]) =>
+              camera.worldToScreen((t.x + t.w * a) / 100, t.height / 100, (t.z + t.h * b) / 100),
+            ),
+          }));
+    const overlay = titlePage ? titleLayout : frontLayout;
+    targets = [...world, ...overlay.hits].flatMap((t) => {
       let points: Point[] | undefined;
       let bounds: Rect;
       if ("corners" in t) {
@@ -641,10 +646,17 @@ export function mountTableau(
         },
       };
     });
-    onTargets(targets, frontLayout.reading);
+    onTargets(targets, overlay.reading);
   }
   function project() {
-    if (!layout || ended) return;
+    if (ended) return;
+    if (titlePage) {
+      titleLayout = front.showTitle(titlePage);
+      projectTargets();
+      app.render();
+      return;
+    }
+    if (!layout) return;
     if (layout.portrait !== isPortrait()) rebuildWorld(state, ui.group, ui.selected);
     hoveredCard = ui.inspected;
     frontLayout = front.update(state, ui);
@@ -679,7 +691,12 @@ export function mountTableau(
   function drawFrame(now: number) {
     cancelAnimationFrame(frame);
     frame = 0;
-    if (ended || !frontLayout) return;
+    if (ended) return;
+    if (titlePage) {
+      app.render();
+      return;
+    }
+    if (!frontLayout) return;
     let pending = front.tick(now);
     if (clearing) {
       const t = (now - clearing.since) / (ui.fast ? 440 : 900);
@@ -875,6 +892,8 @@ export function mountTableau(
     lastPhase = s.phase;
   }
   function update(s: PlayerView, model: BoardModel) {
+    titlePage = null;
+    root.visible = true;
     if (state !== s) {
       const trick = clearedTrick(state, s);
       clearing = trick ? { ...trick, since: performance.now() } : null;
@@ -895,15 +914,22 @@ export function mountTableau(
   const observer = new ResizeObserver(() => resize());
   observer.observe(host);
   return {
+    showTitle(page) {
+      titlePage = page;
+      root.visible = false;
+      resize(true);
+    },
     update,
     focus(label, keyboard) {
-      if (!ui || ended) return;
+      if ((!titlePage && !ui) || ended) return;
       const hit = label ? targets.find((t) => t.label === label) : null;
       front.noteFocus(hit, keyboard);
-      const id = hit?.card ?? ui.inspected;
-      if (id !== hoveredCard) {
-        hoveredCard = id;
-        projectTargets();
+      if (!titlePage) {
+        const id = hit?.card ?? ui.inspected;
+        if (id !== hoveredCard) {
+          hoveredCard = id;
+          projectTargets();
+        }
       }
       drawFrame(performance.now());
     },

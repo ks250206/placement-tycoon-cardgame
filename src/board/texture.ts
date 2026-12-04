@@ -12,7 +12,8 @@ export function refreshCanvasTexture(base: BaseTexture, image: HTMLCanvasElement
     resource.resize(canvas.width, canvas.height);
   }
   const ctx = context2D(canvas);
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  // The previous painter may have scaled to device pixels. Copy the new bitmap 1:1.
+  ctx.reset();
   ctx.drawImage(image, 0, 0);
   base.update();
 }

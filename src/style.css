@@ -27,12 +27,16 @@ body,
   position: absolute;
   inset: 0;
 }
+.surface {
+  z-index: 0;
+}
 .surface canvas {
   width: 100%;
   height: 100%;
   display: block;
 }
 .inputs {
+  z-index: 1;
   pointer-events: none;
 }
 .hit {

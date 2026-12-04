@@ -5,7 +5,7 @@ import { phases, turnName, hasTurn, seatInfo } from "./presentation.ts";
 import { box, context2D, text } from "./print.ts";
 
 export const sans = '"Noto Sans CJK JP","Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif';
-const serif = 'Georgia,"Yu Mincho","Noto Serif CJK JP",serif';
+export const serif = 'Georgia,"Yu Mincho","Noto Serif CJK JP",serif';
 const light = "#f8efd9",
   muted = "#c1c4b1",
   gold = "#eac777";
@@ -17,7 +17,7 @@ function widthOf(value: string, size: number, weight = 600) {
   measure.font = weight + " " + size + "px " + sans;
   return Math.ceil(measure.measureText(value).width);
 }
-function line(
+export function line(
   c: CanvasRenderingContext2D,
   value: string | number,
   x: number,
@@ -53,7 +53,7 @@ function lineAcross(c: CanvasRenderingContext2D, x: number, y: number, w: number
   c.fillStyle = color;
   c.fillRect(x, y, w, 1);
 }
-function button(
+export function button(
   c: CanvasRenderingContext2D,
   x: number,
   y: number,
@@ -61,6 +61,7 @@ function button(
   h: number,
   caption: string,
   primary = false,
+  fontSize = 15,
 ) {
   const fill = primary
     ? gradient(c, x, y, 0, h, "#f4d995", "#c79a50")
@@ -71,7 +72,7 @@ function button(
     caption,
     x + w / 2,
     y + h / 2,
-    Math.min(15, h * 0.46),
+    Math.min(fontSize, h * 0.46),
     primary ? "#302719" : light,
     "center",
     sans,

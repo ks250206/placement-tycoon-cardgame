@@ -10,6 +10,7 @@ import type {
 } from "../model.ts";
 
 export type Page = "menu" | "help" | "log" | "factions" | `seat${number}`;
+export type TitlePage = "title" | "help";
 export type Command =
   | Action
   | { group: number }
@@ -18,7 +19,7 @@ export type Command =
   | { ui: "index"; index: number }
   | { ui: "inspect"; id: string }
   | {
-      ui: "close" | "fast" | "flat" | "zoom" | "clear" | "gift" | "cancelGift" | "save" | "restart";
+      ui: "close" | "fast" | "flat" | "zoom" | "clear" | "gift" | "cancelGift" | "save" | "start";
     };
 export interface Button {
   label: string;
@@ -87,6 +88,7 @@ export interface Layout {
   targets: BoardTarget[];
 }
 export interface Tableau {
+  showTitle(page: TitlePage): void;
   update(s: PlayerView, model: BoardModel): void;
   focus(label: string | null, keyboard?: boolean): void;
   pan(dx: number, dy: number): void;

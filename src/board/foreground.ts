@@ -1,6 +1,6 @@
 import type { Application } from "pixi.js";
 import type { PlayerView } from "../model.ts";
-import type { BoardModel, Command, ScreenHit, Target } from "./types.ts";
+import type { BoardModel, Command, ScreenHit, Target, TitlePage } from "./types.ts";
 import type { HudLayout } from "./hud.ts";
 import { refreshCanvasTexture } from "./texture.ts";
 import { BaseTexture, BLEND_MODES, Renderer } from "pixi.js";
@@ -12,7 +12,8 @@ import {
   StandardMaterialAlphaMode,
   StandardMaterialTexture,
 } from "pixi3d/pixi7";
-import { surface, cardFace, box } from "./print.ts";
+import { surface, cardFace, back, box } from "./print.ts";
+import { titleLayout, titleFace, titleCards } from "./title.ts";
 import { header, footer, modal, phaseBanner, hudLayout } from "./hud.ts";
 import { sortedHand } from "./presentation.ts";
 
@@ -92,6 +93,13 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
     }
     return entry.mat;
   }
+  function releaseInk(key: string) {
+    const entry = cache.get(key);
+    if (!entry) return;
+    entry.mat.baseColorTexture?.destroy(true);
+    entry.mat.destroy();
+    cache.delete(key);
+  }
   function plane(
     parent: Container3D,
     material: StandardMaterial,
@@ -137,14 +145,20 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
         }),
       {},
     );
-    return plane(parent, mat, x + w / 2 - m.w / 2, m.h / 2 - y - h / 2, z, w, h);
+    return plane(
+      parent,
+      mat,
+      x + w / 2 - app.screen.width / 2,
+      app.screen.height / 2 - y - h / 2,
+      z,
+      w,
+      h,
+    );
   }
   function inspectionLift() {
     return m.short ? 11 : Math.min(23, m.handH * 0.15);
   }
   function makeHands(hits: ScreenHit[]) {
-    cards = [];
-    stars = [];
     if (!m.handH) return;
     const ordered = sortedHand(s.players[0].hand),
       n = ordered.length;
@@ -254,18 +268,55 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
       });
     });
   }
+  function prepare() {
+    const { width: w, height: h } = app.screen;
+    camera.aspect = w / h;
+    camera.orthographicSize = h / 2;
+    for (const layer of [fixed, hand, popup, announcement, focus]) destroyChildren(layer);
+    cards = [];
+    stars = [];
+  }
+  function showTitle(page: TitlePage) {
+    prepare();
+    const { width: w, height: h } = app.screen;
+    const menu = titleLayout(w, h, page);
+    stamp(fixed, "title", 0, 0, 0, w, h, (c) => titleFace(c, menu));
+    if (!menu.guide) {
+      const cw = menu.cardWidth * menu.scale,
+        ch = cw * 1.389;
+      const gilding = ink("title-card-edge", () =>
+        surface(2, 2, (c) => {
+          c.fillStyle = "#ad8e56";
+          c.fillRect(0, 0, 2, 2);
+        }),
+      );
+      titleCards.forEach((card, i) => {
+        const offset = i - 1.5;
+        const x = menu.x + menu.fanX * menu.scale + offset * cw * 0.34;
+        const y = menu.y + menu.fanY * menu.scale + (offset * offset * 0.06 + offset * 0.03) * cw;
+        const group = new Container3D();
+        hand.addChild(group);
+        group.position.set(x - w / 2, h / 2 - y, 62 + i * cw * 0.18);
+        group.rotationQuaternion.setEulerAngles(13, -9 + i * 3, 4 - offset * 15);
+        const edge = new Mesh3D(cube, gilding);
+        edge.scale.set(cw * 0.49, ch * 0.49, 1.7);
+        group.addChild(edge);
+        const face = card
+          ? ink("hand-" + card.id + "-", () => cardFace(card))
+          : ink("title-back", back);
+        plane(group, face, 0, 0, 2, cw, ch);
+      });
+    }
+    return { hits: menu.hits, reading: menu.reading };
+  }
   function update(state: PlayerView, model: BoardModel) {
     s = state;
     ui = model;
+    prepare();
+    if (cache.has("title"))
+      for (const key of ["title", "title-back", "title-card-edge"]) releaseInk(key);
     const { width: w, height: h } = app.screen;
     m = hudLayout(w, h, s, ui);
-    camera.aspect = w / h;
-    camera.orthographicSize = h / 2;
-    destroyChildren(fixed);
-    destroyChildren(hand);
-    destroyChildren(popup);
-    destroyChildren(announcement);
-    destroyChildren(focus);
     const hits: ScreenHit[] = [];
     let reading = "";
     stamp(fixed, "header", 0, 0, 205, w, m.headerH, (c) => header(c, m, s, hits));
@@ -368,16 +419,14 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
     return showing || dynamic;
   }
   return {
+    showTitle,
     update,
     tick,
     noteFocus,
     reduced,
     destroy() {
       for (const p of [fixed, hand, popup, announcement, focus]) p.destroy({ children: true });
-      for (const { mat } of cache.values()) {
-        mat.baseColorTexture?.destroy(true);
-        mat.destroy();
-      }
+      for (const key of cache.keys()) releaseInk(key);
       quad.destroy();
       cube.destroy();
       camera.destroy();

@@ -120,7 +120,7 @@ export function controls(
   if (s.phase === "finished")
     return [
       { label: "リプレイを保存", command: { ui: "save" } },
-      { label: "最初から遊ぶ", command: { ui: "restart" }, primary: true },
+      { label: "最初から遊ぶ", command: { ui: "start" }, primary: true },
     ];
   if (s.active !== 0) return [];
   const button = (label: string, command: Command, primary = false): Button => ({

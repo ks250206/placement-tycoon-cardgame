@@ -22,15 +22,19 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-端末に表示されたURLでカード市場を開く。公開前のCIは、次の3コマンドを順に実行する。
+端末に表示されたURLでタイトルメニューを開く。「遊び方」でルールを確認でき、「ゲーム開始」を押すとカードドラフトが始まる。公開前のCIは、次の検証を実行する。
 
 ```sh
 pnpm check
 pnpm test
 pnpm build
+pnpm exec playwright install --with-deps --only-shell chromium webkit
+pnpm test:browser
 ```
 
 `pnpm check` は Vite+ でフォーマット、型情報を使うlint、TypeScriptの厳格な型チェックを検証する。対象にはゲーム本体、3D描画、CLI、テスト、Vite設定を含む。書式の自動修正は `pnpm fmt`、lintと型チェックの個別実行は `pnpm lint` と `pnpm typecheck`、ビルド結果の確認は `pnpm preview`。
+
+`pnpm test:browser` はビルド済みのゲームをスマホ設定のWebKitとChromiumで起動する。タイトルからの開始、タップによる確保、確保前後の上下のボタンの描画を検証する。
 
 カードドラフトは左から **3・4・5・6・7・8・9・10・J・Q・K・A（1）・2** の順。欲しい札のマスを押すとワーカーを配置して確保する。
 

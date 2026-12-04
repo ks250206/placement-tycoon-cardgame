@@ -1,43 +1,11 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { suits, ranks } from "./market.js";
 import { skills, rules, factions, score, marketOffers, strategyOffers } from "./economy.js";
-import { newGame, actions, playerView, humanAction, advanceCPU } from "./game.js";
+import { newGame, actions, playerView, cpuAction, transition, advanceCPU } from "./game.js";
 import "./style.css";
 
-function Tableau() {
-  const host = useRef(null);
-  const [ready, setReady] = useState(false);
-  useEffect(() => {
-    let dispose;
-    let active = true;
-    import("./tableau")
-      .then(({ mountTableau }) => {
-        if (active) {
-          dispose = mountTableau(host.current);
-          setReady(true);
-        }
-      })
-      .catch((error) => console.warn("3Dカードの描画を省略しました", error));
-    return () => {
-      active = false;
-      dispose?.();
-    };
-  }, []);
-  return (
-    <div className="art" aria-hidden="true">
-      <div ref={host} className="canvas-host" />
-      {!ready && (
-        <div className="fallback">
-          {["K♣", "Q♥", "A♠"].map((card) => (
-            <i key={card}>{card}</i>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
+import BoardTable from "./BoardTable.jsx";
 const suitNames = ["スペード", "ハート", "クラブ", "ダイヤ"];
 const red = (suit) => (suit === "♥" || suit === "♦" ? "red" : "");
 const phases = {
@@ -134,17 +102,33 @@ function MovePicker({ options, onChoose }) {
   );
 }
 function App() {
-  const [game, setGame] = useState(() => advanceCPU(newGame()));
+  const [game, setGame] = useState(() => newGame());
+  const [fast, setFast] = useState(false);
   const [history, setHistory] = useState([]);
   const [suit, setSuit] = useState(suits[0]);
   const dialog = useRef(null);
-  const s = playerView(game, 0),
+  const s = useMemo(() => playerView(game, 0), [game]),
     p = s.players[0],
     phase = s.phase,
-    [title, label, description] = phases[phase];
-  const options = actions(s);
+    [title, label] = phases[phase];
+  const cpuTurn = game.active !== 0;
+  useEffect(() => {
+    if (!cpuTurn || game.phase === "finished") return;
+    const timer = setTimeout(
+      () =>
+        setGame((current) => {
+          if (current !== game) return current;
+          return fast
+            ? advanceCPU(current)
+            : transition(current, cpuAction(playerView(current, current.active)));
+        }),
+      fast ? 0 : game.phase === "match" ? 650 : 420,
+    );
+    return () => clearTimeout(timer);
+  }, [game, cpuTurn, fast]);
+  const options = cpuTurn ? [] : actions(s);
   const choose = (a) => {
-    const next = humanAction(game, a);
+    const next = transition(game, a, 0);
     if (next !== game) {
       setHistory([...history, a]);
       setGame(next);
@@ -170,7 +154,7 @@ function App() {
       <header>
         <div className="wrap flex items-center justify-between">
           <div className="brand">
-            <b>♠</b> Placement Tycoon
+            <b>♛</b> Placement Tycoon
           </div>
           <button className="rules" onClick={() => dialog.current.showModal()}>
             ⓘ　遊び方
@@ -178,237 +162,247 @@ function App() {
         </div>
       </header>
       <main className="wrap">
-        <section className="hero">
-          <div className="hero-copy">
-            <div className="eyebrow">
-              <span className="line" />
-              ROUND {String(s.round).padStart(2, "0")} / {s.rounds}
-            </div>
-            <h1>
-              {title}
-              <em>.</em>
-            </h1>
-            <p>{description}</p>
-          </div>
-          <Tableau />
-        </section>
+        <BoardTable
+          game={s}
+          options={options}
+          label={label}
+          choose={choose}
+          fast={fast}
+          toggleFast={() => setFast(!fast)}
+        />
         <div className="layout">
           <section className="panel market">
-            <div className="section-head">
-              <div>
-                <div className="eyebrow">{title.toUpperCase()}</div>
-                <h2>{label}</h2>
-              </div>
-              <span className="phase">
-                {phase === "finished" ? "終了" : "●　" + s.players[s.active].name + "の席"}
-              </span>
-            </div>
-            {phase === "market" && (
-              <>
-                <div className="filters">
-                  {suits.map((item, i) => (
-                    <button
-                      data-active={suit === item}
-                      aria-pressed={suit === item}
-                      onClick={() => setSuit(item)}
-                      key={item}
-                    >
-                      <strong className={red(item)}>{item}</strong>
-                      {suitNames[i]}
-                    </button>
-                  ))}
+            <details
+              className="action-list"
+              key={phase}
+              open={["contract", "scout", "equip", "finished"].includes(phase)}
+            >
+              <summary>
+                操作パネル <small>{label}</small>
+              </summary>
+              <fieldset disabled={cpuTurn}>
+                <div className="section-head">
+                  <div>
+                    <div className="eyebrow">{title.toUpperCase()}</div>
+                    <h2>{label}</h2>
+                  </div>
+                  <span className="phase">
+                    {phase === "finished" ? "終了" : "●　" + s.players[s.active].name + "の席"}
+                  </span>
                 </div>
-                <div className="grid-cards">
-                  {marketOffers(s)
-                    .filter((o) => o.card.suit === suit)
-                    .map((o) => (
-                      <Card
-                        key={o.id}
-                        card={o.card}
-                        caption={o.owner ?? o.cost + " G"}
-                        disabled={!o.enabled}
-                        onClick={() => choose({ type: "reserve", id: o.id })}
-                      />
-                    ))}
-                </div>
-                <div className="action">
-                  <small>確保1枚につきワーカー1人を使います。</small>
-                  <button onClick={() => choose({ type: "pass" })}>確保を終えて配布へ　→</button>
-                </div>
-              </>
-            )}
-            {phase === "dealt" && (
-              <div className="grid-cards">
-                {p.hand.map((c) => (
-                  <Card
-                    key={c.id}
-                    card={c}
-                    caption={p.reserved.some((r) => r.id === c.id) ? "確保札" : "配布札"}
-                  />
-                ))}
-              </div>
-            )}
-            {["scout", "strategy", "equip", "match"].includes(phase) && <Hand cards={p.hand} />}
-            {phase === "strategy" && (
-              <>
-                {[
-                  ["経済と勝利点", 0, 6],
-                  ["共有ルールと個人スキル", 6, 14],
-                  ["派閥支援・外交・得点", 14],
-                ].map(([name, start, end]) => (
-                  <details open={start === 0} key={name}>
-                    <summary>{name}</summary>
-                    <div className="choices">
-                      {strategyOffers(s)
-                        .slice(start, end)
+                {phase === "market" && (
+                  <>
+                    <div className="filters">
+                      {suits.map((item, i) => (
+                        <button
+                          data-active={suit === item}
+                          aria-pressed={suit === item}
+                          onClick={() => setSuit(item)}
+                          key={item}
+                        >
+                          <strong className={red(item)}>{item}</strong>
+                          {suitNames[i]}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="grid-cards">
+                      {marketOffers(s)
+                        .filter((o) => o.card.suit === suit)
                         .map((o) => (
-                          <button
+                          <Card
                             key={o.id}
-                            disabled={!options.some((a) => a.id === o.id)}
-                            onClick={() => choose({ type: "place", id: o.id })}
-                          >
-                            {o.label}
-                            <small>
-                              {o.cost}G{o.points ? " → " + o.points + "VP" : ""}
-                              {o.income ? " → +" + o.income + "G" : ""} ・ 残り{o.capacity - o.used}
-                              枠{" "}
-                              {(s.occupied[o.space] ?? [])
-                                .map((id) => s.players[id].name)
-                                .join("・")}
-                            </small>
-                          </button>
+                            card={o.card}
+                            caption={o.owner ?? o.cost + " G"}
+                            disabled={!o.enabled}
+                            onClick={() => choose({ type: "reserve", id: o.id })}
+                          />
                         ))}
                     </div>
-                  </details>
-                ))}
-                <div className="action">
-                  <small>残りワーカー {p.workers}人</small>
-                  <button onClick={() => choose({ type: "pass" })}>戦略配置を終える</button>
-                </div>
-              </>
-            )}
-            {phase === "match" && (
-              <>
-                <div className="table-state">
-                  <small>場のカード</small>
-                  <strong>{s.match.top?.cards.map((c) => c.id).join("　") ?? "空の場"}</strong>
-                  <small>
-                    {s.match.revolution ? "革命中" : "通常"} /{" "}
-                    {s.match.back ? "11バック中" : "バックなし"} / {s.match.lock ?? "縛りなし"} /{" "}
-                    {s.match.direction === 1 ? "時計回り" : "反時計回り"}
-                  </small>
-                  <small>
-                    パス済み　{s.match.passed.map((i) => s.players[i].name).join("・") || "なし"}
-                  </small>
-                </div>
-                <MovePicker key={s.log.length} options={options} onChoose={choose} />
-              </>
-            )}
-            {phase === "settlement" && (
-              <ol className="scores">
-                {s.receipts.map((r, i) => (
-                  <li key={r.id}>
-                    <strong>
-                      {i + 1}位　{s.players[r.id].name}
-                    </strong>
-                    <span>
-                      賞金 {r.base}G ＋ 連敗 {r.bonus}G
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            )}
-            {["contract", "dealt", "scout", "equip", "settlement"].includes(phase) && (
-              <div className="choices">
-                {options.map((a, i) => (
-                  <button key={i} onClick={() => choose(a)}>
-                    {phase === "equip" && a.ids.length
-                      ? a.ids.map((id) => skills[id]).join("・")
-                      : a.label}
-                  </button>
-                ))}
-              </div>
-            )}
-            {phase === "finished" && (
-              <>
-                <h3 className="winner">
-                  {ranking
-                    .filter((r) => r.vp === ranking[0].vp)
-                    .map((r) => r.name)
-                    .join("・")}{" "}
-                  の優勝
-                </h3>
-                <ol className="scores">
-                  {ranking.map((r) => (
-                    <li key={r.id}>
-                      <strong>{r.name}</strong>
-                      <span>{r.vp} VP</span>
-                    </li>
-                  ))}
-                </ol>
-                <div className="action">
-                  <button onClick={downloadReplay}>リプレイを保存</button>
-                  <button
-                    onClick={() => {
-                      setHistory([]);
-                      setGame(advanceCPU(newGame()));
-                      setSuit(suits[0]);
-                    }}
-                  >
-                    最初から遊ぶ
-                  </button>
-                </div>
-              </>
-            )}
+                    <div className="action">
+                      <small>確保1枚につきワーカー1人を使います。</small>
+                      <button onClick={() => choose({ type: "pass" })}>
+                        確保を終えて配布へ　→
+                      </button>
+                    </div>
+                  </>
+                )}
+                {phase === "dealt" && (
+                  <div className="grid-cards">
+                    {p.hand.map((c) => (
+                      <Card
+                        key={c.id}
+                        card={c}
+                        caption={p.reserved.some((r) => r.id === c.id) ? "確保札" : "配布札"}
+                      />
+                    ))}
+                  </div>
+                )}
+                {["scout", "strategy", "equip", "match"].includes(phase) && <Hand cards={p.hand} />}
+                {phase === "strategy" && (
+                  <>
+                    {[
+                      ["経済と勝利点", 0, 6],
+                      ["共有ルールと個人スキル", 6, 14],
+                      ["派閥支援・外交・得点", 14],
+                    ].map(([name, start, end]) => (
+                      <details open={start === 0} key={name}>
+                        <summary>{name}</summary>
+                        <div className="choices">
+                          {strategyOffers(s)
+                            .slice(start, end)
+                            .map((o) => (
+                              <button
+                                key={o.id}
+                                disabled={!options.some((a) => a.id === o.id)}
+                                onClick={() => choose({ type: "place", id: o.id })}
+                              >
+                                {o.label}
+                                <small>
+                                  {o.cost}G{o.points ? " → " + o.points + "VP" : ""}
+                                  {o.income ? " → +" + o.income + "G" : ""} ・ 残り
+                                  {o.capacity - o.used}枠{" "}
+                                  {(s.occupied[o.space] ?? [])
+                                    .map((id) => s.players[id].name)
+                                    .join("・")}
+                                </small>
+                              </button>
+                            ))}
+                        </div>
+                      </details>
+                    ))}
+                    <div className="action">
+                      <small>残りワーカー {p.workers}人</small>
+                      <button onClick={() => choose({ type: "pass" })}>戦略配置を終える</button>
+                    </div>
+                  </>
+                )}
+                {phase === "match" && (
+                  <>
+                    <div className="table-state">
+                      <small>場のカード</small>
+                      <strong>{s.match.top?.cards.map((c) => c.id).join("　") ?? "空の場"}</strong>
+                      <small>
+                        {s.match.revolution ? "革命中" : "通常"} /{" "}
+                        {s.match.back ? "11バック中" : "バックなし"} / {s.match.lock ?? "縛りなし"}{" "}
+                        / {s.match.direction === 1 ? "時計回り" : "反時計回り"}
+                      </small>
+                      <small>
+                        パス済み　
+                        {s.match.passed.map((i) => s.players[i].name).join("・") || "なし"}
+                      </small>
+                    </div>
+                    <MovePicker key={s.log.length} options={options} onChoose={choose} />
+                  </>
+                )}
+                {phase === "settlement" && (
+                  <ol className="scores">
+                    {s.receipts.map((r, i) => (
+                      <li key={r.id}>
+                        <strong>
+                          {i + 1}位　{s.players[r.id].name}
+                        </strong>
+                        <span>
+                          賞金 {r.base}G ＋ 連敗 {r.bonus}G
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                )}
+                {["contract", "dealt", "scout", "equip", "settlement"].includes(phase) && (
+                  <div className="choices">
+                    {options.map((a, i) => (
+                      <button key={i} onClick={() => choose(a)}>
+                        {phase === "equip" && a.ids.length
+                          ? a.ids.map((id) => skills[id]).join("・")
+                          : a.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {phase === "finished" && (
+                  <>
+                    <h3 className="winner">
+                      {ranking
+                        .filter((r) => r.vp === ranking[0].vp)
+                        .map((r) => r.name)
+                        .join("・")}{" "}
+                      の優勝
+                    </h3>
+                    <ol className="scores">
+                      {ranking.map((r) => (
+                        <li key={r.id}>
+                          <strong>{r.name}</strong>
+                          <span>{r.vp} VP</span>
+                        </li>
+                      ))}
+                    </ol>
+                    <div className="action">
+                      <button onClick={downloadReplay}>リプレイを保存</button>
+                      <button
+                        onClick={() => {
+                          setHistory([]);
+                          setGame(newGame());
+                          setSuit(suits[0]);
+                        }}
+                      >
+                        最初から遊ぶ
+                      </button>
+                    </div>
+                  </>
+                )}
+              </fieldset>
+            </details>
           </section>
           <aside className="panel">
-            <div className="eyebrow">PLAYER DESK</div>
-            <h2>あなたの席</h2>
-            <div className="stats">
-              <div>
-                <small>所持金</small>
-                <strong>
-                  {p.gold}
-                  <i> G</i>
-                </strong>
-              </div>
-              <div>
-                <small>ワーカー</small>
-                <strong>
-                  {p.workers}
-                  <i> / {p.totalWorkers}</i>
-                </strong>
-              </div>
-            </div>
-            <h3>配置順</h3>
-            <p className="note">{s.order.map((id) => s.players[id].name).join(" → ")}</p>
-            <h3>共有ルール</h3>
-            <p className="note">{s.rules.map((r) => rules[r]).join("・") || "基本ルール"}</p>
-            {s.pool.some(Boolean) && (
-              <p className="note">未配布札　{s.pool.map((c) => c?.id ?? "非公開").join("・")}</p>
-            )}
-            {s.players.map((p, i) => (
-              <details key={p.name} open={i === 0}>
-                <summary>
-                  {p.name}　{score(s, i)} VP
-                </summary>
-                <div className="note">
-                  {p.gold}G ／ ワーカー {p.workers}人{p.upgrade ? "（次回増員）" : ""} ／ 手札{" "}
-                  {p.count}枚<br />
-                  配置 {p.vp} VP ＋ 同盟 {score(s, i) - p.vp} VP
-                  <br />
-                  投資 {p.investments}件 ／ {p.streak}連敗
-                  <br />
-                  確保　{p.reserved.map((c) => c.id).join(" ") || "なし"}
-                  <br />
-                  主契約　{factions[p.contract] ?? "なし"}
-                  <br />
-                  所有　{p.skills.map((k) => skills[k]).join("・") || "なし"}
-                  <br />
-                  装備　{p.equipped.map((k) => skills[k]).join("・") || "なし"}
+            <details>
+              <summary>プレイヤー情報</summary>
+              <h2>あなたの席</h2>
+              <div className="stats">
+                <div>
+                  <small>所持金</small>
+                  <strong>
+                    {p.gold}
+                    <i> G</i>
+                  </strong>
                 </div>
-              </details>
-            ))}
+                <div>
+                  <small>ワーカー</small>
+                  <strong>
+                    {p.workers}
+                    <i> / {p.totalWorkers}</i>
+                  </strong>
+                </div>
+              </div>
+              <h3>配置順</h3>
+              <p className="note">{s.order.map((id) => s.players[id].name).join(" → ")}</p>
+              <h3>共有ルール</h3>
+              <p className="note">{s.rules.map((r) => rules[r]).join("・") || "基本ルール"}</p>
+              {s.pool.some(Boolean) && (
+                <p className="note">未配布札　{s.pool.map((c) => c?.id ?? "非公開").join("・")}</p>
+              )}
+              {s.players.map((p, i) => (
+                <details key={p.name} open={i === 0}>
+                  <summary>
+                    {p.name}　{score(s, i)} VP
+                  </summary>
+                  <div className="note">
+                    {p.gold}G ／ ワーカー {p.workers}人{p.upgrade ? "（次回増員）" : ""} ／ 手札{" "}
+                    {p.count}枚<br />
+                    配置 {p.vp} VP ＋ 同盟 {score(s, i) - p.vp} VP
+                    <br />
+                    投資 {p.investments}件 ／ {p.streak}連敗
+                    <br />
+                    確保　{p.reserved.map((c) => c.id).join(" ") || "なし"}
+                    <br />
+                    主契約　{factions[p.contract] ?? "なし"}
+                    <br />
+                    所有　{p.skills.map((k) => skills[k]).join("・") || "なし"}
+                    <br />
+                    装備　{p.equipped.map((k) => skills[k]).join("・") || "なし"}
+                  </div>
+                </details>
+              ))}
+            </details>
           </aside>
         </div>
         <section className="panel lower">

@@ -1,0 +1,14 @@
+overrides:
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.0
+packageExtensions:
+  pixi3d@2.5.0:
+    dependencies:
+      '@pixi/assets': 7.4.3
+      '@pixi/constants': 7.4.3
+      '@pixi/core': 7.4.3
+      '@pixi/display': 7.4.3
+      '@pixi/math': 7.4.3
+      '@pixi/settings': 7.4.3
+      '@pixi/sprite': 7.4.3
+      '@pixi/ticker': 7.4.3
+      '@pixi/utils': 7.4.3

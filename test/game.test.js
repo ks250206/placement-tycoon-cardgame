@@ -1,0 +1,215 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  newGame,
+  actions,
+  transition,
+  playerView,
+  cpuAction,
+  humanAction,
+  advanceCPU,
+} from "../src/game.js";
+import { marketOffers, strategyOffers, score, slots } from "../src/economy.js";
+import { cards } from "../src/market.js";
+import { legalPlays, matchStart } from "../src/match.js";
+const card = (id) => cards.find((c) => c.id === id) ?? { id, rank: "JK", suit: "★" };
+function strategy() {
+  const s = newGame(1);
+  s.phase = "strategy";
+  s.active = 0;
+  s.order = [0, 1, 2, 3];
+  s.players.forEach((p) => {
+    p.gold = 100;
+    p.workers = 5;
+  });
+  return s;
+}
+const place = (s, id) => transition(s, { type: "place", id });
+test("派閥の同点維持・移転、得点枠共有、共有効果と契約の時間差", () => {
+  let s = strategy();
+  s.players[0].influence[0] = 3;
+  s.players[1].influence[0] = 3;
+  s = place(s, "support0");
+  assert.equal(score(s, 0), 2);
+  s = place(s, "diplomacy0");
+  assert.equal(s.allies[0], 0);
+  s.active = 1;
+  s = place(s, "diplomacy0");
+  assert.equal(score(s, 1), 2);
+  assert.equal(score(s, 0), 0);
+  s.active = 0;
+  s = place(s, "fvp0-2");
+  assert.equal(score(s, 0), 2);
+  assert.equal(place(s, "fvp0-3"), s);
+  assert.equal(s.shared[0], false);
+  s.phase = "settlement";
+  s.receipts = [0, 1, 2, 3].map((id) => ({ id }));
+  s = transition(s, { type: "continue" });
+  assert.equal(s.shared[0], true);
+  s = transition(s, { type: "contract", id: 0 });
+  s = transition(s, { type: "contract", id: 0 });
+  assert.equal(s.players[0].level, 4);
+  assert.equal(marketOffers(s).find((o) => o.id === "♠2").cost, 3);
+});
+test("投資と増員は次回から適用、精算の再実行を防止", () => {
+  let s = strategy();
+  s = place(s, "invest");
+  s.active = 0;
+  s = place(s, "worker");
+  const p = s.players[0];
+  assert.equal(p.gold, 80);
+  assert.equal(p.workers, 3);
+  assert.equal(p.totalWorkers, 5);
+  s.phase = "settlement";
+  s.receipts = [1, 0, 2, 3].map((id) => ({ id }));
+  s = transition(s, { type: "continue" });
+  assert.equal(s.active, 1);
+  assert.equal(s.players[0].gold, 82);
+  assert.equal(s.players[0].workers, 6);
+  assert.equal(transition(s, { type: "continue" }), s);
+});
+test("共有と個人の割引下限、装備枠の変化、所有スキルの維持", () => {
+  let s = strategy();
+  const p = s.players[0];
+  p.contract = 1;
+  p.level = 5;
+  s.shared[1] = true;
+  assert.equal(strategyOffers(s).find((o) => o.id === "lock").cost, 1);
+  s = place(s, "revolution");
+  assert.ok(s.rules.includes("revolution"));
+  matchStart(s);
+  assert.equal(s.match.revolution, false);
+  p.skills = ["8", "J", "7", "5"];
+  p.contract = 3;
+  assert.equal(slots(p), 4);
+  p.contract = null;
+  assert.equal(slots(p), 3);
+  assert.equal(p.skills.length, 4);
+  assert.throws(() => newGame(1, { sharedRules: ["方縛り"] }));
+});
+function table(hands) {
+  const s = strategy();
+  s.players.forEach((p, i) => {
+    p.hand = hands[i].map(card);
+    p.equipped = ["8", "J", "7", "5", "9"];
+  });
+  s.rules = ["lock", "run", "revolution"];
+  matchStart(s);
+  return s;
+}
+const play = (s, ids, skill, gift) => transition(s, { type: "play", ids, skill, gift });
+test("革命・11バック・8切りは独立。階段ではスキルを使えない", () => {
+  let s = table([
+    ["♠6", "♥6", "♣6", "♦6", "♠J", "♠8"],
+    ["♠7", "♥7", "♦7", "♣7", "♥8"],
+    ["♠5", "♠4"],
+    ["♦3"],
+  ]);
+  s = play(s, ["♠6", "♥6", "♣6", "♦6"]);
+  assert.equal(s.match.revolution, true);
+  for (let n = 0; n < 3; n++) s = transition(s, { type: "pass" });
+  s = play(s, ["♠J"], "J");
+  assert.equal(s.match.back, true);
+  // A cut on an empty table can end a player's hand.
+  s = table([["♠8"], ["♦4"], ["♦5"], ["♦6"]]);
+  s.match.revolution = true;
+  s = play(s, ["♠8"], "8");
+  assert.equal(s.active, 1);
+  assert.equal(s.match.top, null);
+  assert.equal(s.match.back, false);
+  assert.equal(s.match.revolution, true);
+  s = table([["♠7", "♠8", "♠9"], ["♦4"], ["♦5"], ["♦6"]]);
+  assert.ok(
+    actions(s)
+      .filter((a) => a.ids?.length === 3)
+      .every((a) => !a.skill),
+  );
+});
+test("ジョーカーと♠3、逆順・縛り中も特別応答を許可", () => {
+  let s = table([["♠A", "♠2"], ["jokerI", "♥2"], ["♠3", "♣4", "jokerII"], ["♦6"]]);
+  s.match.revolution = true;
+  s = play(s, ["♠A"]);
+  s.match.lock = "♠";
+  s = play(s, ["jokerI"]);
+  assert.deepEqual(
+    legalPlays(s.players[2].hand, s.match, s.rules).map((a) => a.cards[0].id),
+    ["♠3"],
+  );
+  s = play(s, ["♠3"]);
+  assert.equal(s.active, 2);
+  assert.equal(s.match.top, null);
+});
+test("7渡しで上がる、9リバースで上がる、5スキップで場を流す", () => {
+  let s = table([["♠7", "♥4"], ["♥6"], ["♦7"], ["♦8"]]);
+  s = play(s, ["♠7"], "7", "♥4");
+  assert.equal(s.players[1].hand.length, 2);
+  assert.deepEqual(s.match.ranking, [0]);
+  s = table([["♠9"], ["♥6"], ["♦7"], ["♦8"]]);
+  s = play(s, ["♠9"], "9");
+  assert.equal(s.active, 3);
+  s = table([["♠5", "♠3"], ["♥6"], [], []]);
+  s.match.ranking = [2, 3];
+  s = play(s, ["♠5"], "5");
+  assert.equal(s.active, 0);
+  assert.equal(s.match.top, null);
+});
+test("ペアの縛りはスート順に依存しない", () => {
+  let s = table([["♥4", "♠4", "♣4"], ["♠5", "♥5", "♦5"], ["♥6", "♠6", "♦6"], ["♦8"]]);
+  s = play(s, ["♥4", "♠4"]);
+  s = play(s, ["♠5", "♥5"]);
+  const opts = legalPlays(s.players[2].hand, s.match, s.rules);
+  assert.equal(opts.length, 1);
+  assert.deepEqual(
+    opts[0].cards.map((c) => c.id),
+    ["♥6", "♠6"],
+  );
+});
+test("諜報の交換と公開情報は現在のプールを参照", () => {
+  let s = strategy();
+  s.active = 0;
+  s.phase = "scout";
+  s.queue = [1];
+  s.pool = ["♠2", "♦2"].map(card);
+  s.players[0].contract = 4;
+  s.players[0].level = 5;
+  s.players[0].hand = [card("♠3")];
+  s = transition(s, { type: "swap", id: "♠3", slot: 1 });
+  assert.equal(s.players[0].hand[0].id, "♦2");
+  assert.equal(s.pool[1].id, "♠3");
+  assert.deepEqual(playerView(s, 1).pool, [null, null]);
+});
+test("4人15試合を合法手だけで完走し、毎手54枚を保存、記録から同じ結果を再現", () => {
+  let s = advanceCPU(newGame(2468)),
+    steps = 0;
+  const history = [];
+  while (s.phase !== "finished") {
+    const a = cpuAction(playerView(s, s.active));
+    if (s.active === 0) history.push(a);
+    const next = transition(s, a);
+    assert.notEqual(next, s);
+    if (next.pool.length) {
+      const deck = [
+        ...next.pool,
+        ...next.players.flatMap((p) => p.hand),
+        ...(next.match?.top?.cards ?? []),
+        ...(next.match?.discard ?? []),
+      ];
+      assert.equal(deck.length, 54);
+      assert.equal(new Set(deck.map((c) => c.id)).size, 54);
+    }
+    if (next.phase === "settlement" && s.phase === "match") {
+      next.receipts.forEach(({ id, base, bonus }, rank) => {
+        assert.equal(base, [20, 12, 10, 8][rank]);
+        assert.equal(bonus, rank ? Math.min(8, 2 * (s.players[id].streak + 1)) : 0);
+        assert.equal(next.players[id].vp, s.players[id].vp);
+      });
+    }
+    s = next;
+    if (++steps > 5000) assert.fail("対戦が終了しない");
+  }
+  let replay = advanceCPU(newGame(2468));
+  for (const a of history) replay = humanAction(replay, a);
+  assert.deepEqual(s, replay);
+  assert.equal(s.round, 15);
+  assert.equal(new Set(s.match.ranking).size, 4);
+});

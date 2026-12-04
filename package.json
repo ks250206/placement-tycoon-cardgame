@@ -1,0 +1,31 @@
+{
+  "name": "placement-tycoon-cardgame",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.27.0",
+  "engines": {
+    "node": "26.x",
+    "pnpm": "12.x"
+  },
+  "scripts": {
+    "dev": "vp dev",
+    "build": "vp build",
+    "preview": "vp preview",
+    "test": "node --test",
+    "replay": "node scripts/replay.js",
+    "simulate": "node scripts/simulate.js"
+  },
+  "dependencies": {
+    "pixi.js": "7.4.3",
+    "pixi3d": "2.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@vitejs/plugin-react": "6.3.1",
+    "tailwindcss": "4.3.5",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.0",
+    "vite-plus": "1.9.0"
+  }
+}

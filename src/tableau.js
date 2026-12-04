@@ -12,6 +12,8 @@ import {
   StandardMaterial,
   StandardMaterialTexture,
 } from "pixi3d/pixi7";
+import { clearedTrick } from "./board/presentation.js";
+import { foreground } from "./board/foreground.js";
 import { centerBoard, seatBoard, matSize, seats } from "./board/layout.js";
 import {
   surface,
@@ -86,6 +88,21 @@ function workerGeometry() {
     indices: { buffer: Uint16Array.from({ length: positions.length / 3 }, (_, i) => i) },
   });
 }
+// Clip projected table and hand hit areas where the opaque status and action panels cover them.
+function clipAtY(points, boundary, sign) {
+  const clipped = [];
+  for (let i = 0; i < points.length; i++) {
+    const a = points[(i + points.length - 1) % points.length],
+      b = points[i];
+    const inside = sign * (b.y - boundary) >= 0;
+    if (inside !== sign * (a.y - boundary) >= 0) {
+      const t = (boundary - a.y) / (b.y - a.y);
+      clipped.push({ x: a.x + t * (b.x - a.x), y: boundary });
+    }
+    if (inside) clipped.push(b);
+  }
+  return clipped;
+}
 export function mountTableau(host, onTargets) {
   const app = new Application({
     width: 1440,
@@ -93,16 +110,18 @@ export function mountTableau(host, onTargets) {
     backgroundColor: 0x422a1c,
     antialias: true,
     autoStart: false,
-    resolution: Math.min(devicePixelRatio, 1.75),
+    resolution: Math.min(devicePixelRatio, 2),
     powerPreference: "low-power",
   });
+  const frontRoot = new Container3D();
+  const front = foreground(app, frontRoot);
   const camera = Camera.main,
     materials = new Map(),
     geometries = new Map(),
     revisions = new Map(),
     root = new Container3D(),
     dynamicRoot = new Container3D();
-  app.stage.addChild(root);
+  app.stage.addChild(root, frontRoot);
   root.addChild(dynamicRoot);
   const lights = [];
   function light(x, y, z, intensity) {
@@ -152,7 +171,14 @@ export function mountTableau(host, onTargets) {
     const material = materials.get(key);
     if (revisions.get(key) !== revision) {
       const base = material.baseColorTexture.baseTexture;
-      base.resource.source.getContext("2d").drawImage(draw(), 0, 0);
+      const image = draw(),
+        canvas = base.resource.source;
+      if (canvas.width !== image.width || canvas.height !== image.height) {
+        canvas.width = image.width;
+        canvas.height = image.height;
+        base.resource.resize(image.width, image.height);
+      }
+      canvas.getContext("2d").drawImage(image, 0, 0);
       base.update();
       revisions.set(key, revision);
     }
@@ -278,7 +304,8 @@ export function mountTableau(host, onTargets) {
     [-455, 794],
     [455, 794],
   ];
-  const currentSeats = () => (host.clientWidth / host.clientHeight < 1.5 ? portraitSeats : seats);
+  const isPortrait = () => host.clientWidth / host.clientHeight < 1.12;
+  const currentSeats = () => (isPortrait() ? portraitSeats : seats);
   const playerBoards = [];
   let roundMarker;
   function floorArt(portrait) {
@@ -327,9 +354,11 @@ export function mountTableau(host, onTargets) {
     3400,
     2100,
   );
-  slab(root, 0, -4, 0, 1407, 15, 858, "#633c21");
-  slab(root, 0, 11, 0, 1404, 5, 855, "#cfa466");
-  slab(root, 0, 16, 0, 1400, 4, 850, "#88683f");
+  const boardBase = new Container3D();
+  root.addChild(boardBase);
+  slab(boardBase, 0, -4, 0, 1407, 15, 858, "#633c21");
+  slab(boardBase, 0, 11, 0, 1404, 5, 855, "#cfa466");
+  slab(boardBase, 0, 16, 0, 1400, 4, 850, "#88683f");
   // A leather-bound ledger and a porcelain cup sit beyond the four player boards.
   const book = new Container3D();
   root.addChild(book);
@@ -417,82 +446,149 @@ export function mountTableau(host, onTargets) {
   host.append(app.view);
   app.view.setAttribute("aria-hidden", "true");
   let layout,
-    flat = false,
+    state,
+    ui,
+    frontLayout,
+    targets = [],
+    lastPhase = null;
+  let flat = false,
     ended = false,
     frame = 0,
     previous = new Set(),
-    lastPhase = null,
     animated = [];
-  function project() {
-    if (!layout) return;
-    const { width, height } = app.screen;
-    const portrait = width / height < 1.5;
+  let panX = 0,
+    panY = 0,
+    lastDraw = 0;
+  let hoveredCard = null;
+  let clearing = null,
+    movingPile = null;
+
+  function fitCamera() {
+    const { width, height } = app.screen,
+      m = frontLayout.metrics;
+    const portrait = width / height < 1.12,
+      match = state.phase === "match";
     const places = currentSeats();
-    playerBoards.forEach((mat, i) => mat.position.set(places[i][0] / 100, 0, places[i][1] / 100));
-    tracker.z = portrait ? 0.22 : 0;
-    if (roundMarker) roundMarker.z = tracker.z;
-    floor.material = printed(portrait ? "portrait-table" : "table", () => floorArt(portrait));
-    const dist = 34,
-      angle = ((flat ? 8 : 33) * Math.PI) / 180;
-    camera.near = 16;
-    camera.far = 70;
+    playerBoards.forEach((mat, i) => {
+      mat.visible = !portrait;
+      mat.position.set(places[i][0] / 100, 0, places[i][1] / 100);
+    });
+    tracker.visible = !portrait && !match;
+    roundMarker.visible = tracker.visible;
+    tracker.z = 0;
+    roundMarker.z = 0;
+    floor.material = printed(portrait || match ? "bare-table" : "table", () =>
+      portrait || match ? timber : floorArt(false),
+    );
+    const dist = 36,
+      angle = ((flat ? 6 : match ? 39 : 31) * Math.PI) / 180;
+    camera.near = 14;
+    camera.far = 78;
+    camera.aspect = width / height;
     camera.position.set(0, dist * Math.cos(angle), dist * Math.sin(angle));
     camera.transform.updateTransform();
-    camera.transform.lookAt(new Point3D(0, 0, 0.12));
-    camera.aspect = width / height;
-    // Fit all four seats including the thicker, nearer front edge in perspective.
-    camera.fieldOfView =
-      (2 *
-        Math.atan(
-          Math.max(
-            (portrait ? 7.45 : 11.1) / camera.aspect,
-            portrait ? (flat ? 10.3 : 9.1) : flat ? 4.68 : 3.93,
-          ) /
-            (dist - 3.15),
-        ) *
-        180) /
-      Math.PI;
-    app.render();
-    const projection = (x, z, h) => camera.worldToScreen(x / 100, h / 100, z / 100);
-    onTargets(
-      layout.targets.map((t) => {
-        const corners = [
-          [0, 0],
-          [1, 0],
-          [1, 1],
-          [0, 1],
-        ].map(([a, b]) => projection(t.x + t.w * a, t.z + t.h * b, t.height));
-        const xs = corners.map((p) => p.x),
-          ys = corners.map((p) => p.y),
-          left = Math.min(...xs),
-          top = Math.min(...ys),
-          w = Math.max(...xs) - left,
-          h = Math.max(...ys) - top;
-        return {
-          ...t,
-          style: {
-            left: (left / width) * 100 + "%",
-            top: (top / height) * 100 + "%",
-            width: (w / width) * 100 + "%",
-            height: (h / height) * 100 + "%",
-            clipPath:
-              "polygon(" +
-              corners
-                .map((p) => ((p.x - left) / w) * 100 + "% " + ((p.y - top) / h) * 100 + "%")
-                .join(",") +
-              ")",
-          },
-        };
-      }),
-    );
+    camera.transform.lookAt(new Point3D(0, 0, 0));
+    camera.obliqueness = { x: 0, y: 0 };
+    camera.fieldOfView = 40;
+    const spread = portrait ? layout.width / 200 + 0.04 : 10.96;
+    const back = tracker.visible ? -5.89 : -4.34;
+    const edge = state.phase === "market" ? 5.77 : 4.31;
+    const corners = [
+      [-spread, back],
+      [spread, back],
+      [-spread, edge],
+      [spread, edge],
+    ];
+    const screen = () => corners.map(([x, z]) => camera.worldToScreen(x, 0.14, z));
+    const pts = screen(),
+      xs = pts.map((p) => p.x),
+      ys = pts.map((p) => p.y);
+    const factor =
+      Math.min(
+        (width - (portrait ? 3 : 18)) / (Math.max(...xs) - Math.min(...xs)),
+        (m.boardBottom - m.boardTop) / (Math.max(...ys) - Math.min(...ys)),
+      ) * (ui.zoom ? 1.52 : 1);
+    camera.fieldOfView = (2 * Math.atan(Math.tan(Math.PI / 9) / factor) * 180) / Math.PI;
+    const y = screen().map((p) => p.y);
+    camera.obliqueness = {
+      x: (-2 * panX) / width,
+      y: (m.boardTop + m.boardBottom - Math.min(...y) - Math.max(...y) + 2 * panY) / height,
+    };
   }
-  function resize() {
+  function projectTargets() {
+    const { width, height } = app.screen;
+    const world = ui.page
+      ? []
+      : layout.targets.map((t) => ({
+          ...t,
+          board: true,
+          disabled: t.disabled || (state.active !== 0 && !("group" in t.command)),
+          corners: [
+            [0, 0],
+            [1, 0],
+            [1, 1],
+            [0, 1],
+          ].map(([a, b]) =>
+            camera.worldToScreen((t.x + t.w * a) / 100, t.height / 100, (t.z + t.h * b) / 100),
+          ),
+        }));
+    targets = [...world, ...frontLayout.hits].flatMap((t) => {
+      let points = t.card && t.card === hoveredCard ? t.raisedCorners : t.corners;
+      if (points) {
+        points = clipAtY(
+          clipAtY(points, frontLayout.metrics.headerH, 1),
+          height - frontLayout.metrics.footH,
+          -1,
+        );
+        if (points.length < 3) return [];
+      }
+      const xs = points?.map((p) => p.x),
+        ys = points?.map((p) => p.y);
+      const x = points ? Math.min(...xs) : t.x,
+        y = points ? Math.min(...ys) : t.y;
+      const w = points ? Math.max(...xs) - x : t.w,
+        h = points ? Math.max(...ys) - y : t.h;
+      return {
+        ...t,
+        x,
+        y,
+        w,
+        h,
+        style: {
+          left: (x / width) * 100 + "%",
+          top: (y / height) * 100 + "%",
+          width: (w / width) * 100 + "%",
+          height: (h / height) * 100 + "%",
+          clipPath: points
+            ? "polygon(" +
+              points
+                .map((p) => ((p.x - x) / w) * 100 + "% " + ((p.y - y) / h) * 100 + "%")
+                .join(",") +
+              ")"
+            : undefined,
+        },
+      };
+    });
+    onTargets(targets, frontLayout.reading);
+  }
+  function project() {
+    if (!layout || ended) return;
+    if (layout.portrait !== isPortrait()) rebuildWorld(state, ui.group, ui.selected);
+    hoveredCard = ui.inspected;
+    frontLayout = front.update(state, ui);
+    fitCamera();
+    front.noteFocus(null);
+    projectTargets();
+    drawFrame(performance.now());
+  }
+  function resize(force = false) {
     const w = Math.round(host.clientWidth),
       h = Math.round(host.clientHeight);
-    if (w && h) {
-      if (app.screen.width !== w || app.screen.height !== h) app.renderer.resize(w, h);
+    if (!w || !h) return;
+    if (app.screen.width !== w || app.screen.height !== h) {
+      app.renderer.resize(w, h);
       project();
-    }
+    } else if (force === true) project();
   }
   function release(m) {
     m.baseColorTexture?.destroy(true);
@@ -508,9 +604,25 @@ export function mountTableau(host, onTargets) {
       start: performance.now() + delay,
     });
   }
-  function drop(now) {
-    let pending = false;
-    for (const a of animated) {
+  function drawFrame(now) {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    if (ended || !frontLayout) return;
+    let pending = front.tick(now);
+    if (clearing) {
+      const t = (now - clearing.since) / (ui.fast ? 440 : 900);
+      if (t >= 1) {
+        clearing = null;
+        rebuildWorld(state, ui.group, ui.selected);
+        fitCamera();
+      } else {
+        pending = true;
+        const exit = front.reduced.matches ? 0 : Math.max(0, (t - 0.65) / 0.35) ** 2;
+        movingPile.position.set(exit * 4, -exit * 1.1, -exit * 6);
+        movingPile.scale.set(1 - exit * 0.84);
+      }
+    }
+    animated = animated.filter((a) => {
       const t = Math.max(0, Math.min(1, (now - a.start) / 360)),
         ease = 1 - (1 - t) ** 3;
       const [x, y, z] = a.rest;
@@ -519,25 +631,37 @@ export function mountTableau(host, onTargets) {
         y + Math.sin(t * Math.PI) * a.lift,
         a.z + (z - a.z) * ease,
       );
-      if (t < 1) pending = true;
-    }
+      return t < 1;
+    });
+    pending ||= animated.length > 0;
     app.render();
-    frame = pending ? requestAnimationFrame(drop) : 0;
+    lastDraw = now;
+    if (pending && !document.hidden) frame = requestAnimationFrame(nextFrame);
   }
-  function update(s, group, selected, topDown) {
-    cancelAnimationFrame(frame);
+  function nextFrame(now) {
+    if (now - lastDraw >= 32) drawFrame(now);
+    else frame = requestAnimationFrame(nextFrame);
+  }
+  function visible() {
+    if (document.hidden) cancelAnimationFrame(frame);
+    else drawFrame(performance.now());
+  }
+  document.addEventListener("visibilitychange", visible);
+  function rebuildWorld(s, group, selected) {
     animated = [];
-    flat = topDown;
     for (const child of dynamicRoot.removeChildren()) child.destroy({ children: true });
 
-    layout = centerBoard(s, group, selected);
+    movingPile = new Container3D();
+    dynamicRoot.addChild(movingPile);
+    layout = centerBoard(s, group, selected, isPortrait(), clearing);
+    boardBase.scale.x = layout.width / 1400;
     sheet(
       dynamicRoot,
       reprint("central-board", layout.print, () => layout.print),
       0,
       20.15,
       0,
-      1400,
+      layout.width,
       850,
     );
     const roundX = -585 + 221 + (s.round - 1) * 62;
@@ -613,20 +737,19 @@ export function mountTableau(host, onTargets) {
         }
       } else if (p.count || s.phase === "market") deck(parent, 71, 49, 15, 81);
     });
-    if (s.phase === "market" || s.phase === "strategy") {
-      const reserved = s.phase === "market",
-        cards = reserved ? s.players[0].reserved : s.players[0].hand;
-      const slots = reserved ? 7 : 13,
-        w = reserved ? 980 : 1310;
+    if (s.phase === "market") {
+      const cards = s.players[0].reserved,
+        slots = 7,
+        w = layout.portrait ? 742 : 980;
       slab(dynamicRoot, 0, -1, 514, w, 11, 111, "#62432c");
       sheet(
         dynamicRoot,
-        printed(reserved ? "reserve-rack" : "hand-rack", () =>
+        printed("reserve-rack-" + w, () =>
           surface(w, 111, (c, width, height) => {
             c.fillStyle = "#304340";
             c.fillRect(0, 0, width, height);
             printedFrame(c, width, height);
-            text(c, reserved ? "確保札" : "手札", 114, 57, 29, "#f5ddb0");
+            text(c, "確保札", 114, 57, 29, "#f5ddb0");
             const stride = (w - 236) / slots;
             for (let i = 0; i < slots; i++)
               box(c, 210 + i * stride, 21, 58, 70, 4, null, "#9e946c", 1.5);
@@ -648,7 +771,6 @@ export function mountTableau(host, onTargets) {
     }
     const current = new Set();
     const motion = !matchMedia("(prefers-reduced-motion: reduce)").matches;
-    let dealtIndex = 0;
     for (const p of layout.pieces) {
       if (p.type === "marker") {
         shape(dynamicRoot, "coin", paint(lacquers[p.seat], true), p.x, 26, p.z, 8, 9, 8);
@@ -664,11 +786,13 @@ export function mountTableau(host, onTargets) {
       } else if (p.type === "deck") deck(dynamicRoot, p.x, p.z, 21, p.size);
       else if (p.type === "coins") coins(dynamicRoot, p.x, p.z, 21, p.size, p.count);
       else {
-        const mesh = card(dynamicRoot, p, 21 + (p.layer ?? 0) * 4),
+        const mesh = card(
+            p.zone === "played" ? movingPile : dynamicRoot,
+            p,
+            21 + (p.layer ?? 0) * 4,
+          ),
           key = p.zone + p.card.id;
         current.add(key);
-        if (motion && s.phase === "dealt" && lastPhase === "market")
-          travel(mesh, 0, -0.65, 0.72, dealtIndex++ * 26);
         if (motion && p.zone === "played" && !previous.has(key)) {
           const seat = currentSeats()[s.match.last];
           travel(mesh, seat[0] / 100, seat[1] / 100, 0.8);
@@ -677,17 +801,54 @@ export function mountTableau(host, onTargets) {
     }
     previous = current;
     lastPhase = s.phase;
-    resize();
-    if (animated.length) frame = requestAnimationFrame(drop);
   }
-  const observer = new ResizeObserver(resize);
+  function update(s, model) {
+    if (state !== s) {
+      clearing = clearedTrick(state, s);
+      if (clearing) clearing.since = performance.now();
+    }
+    if (!ui || ui.zoom !== model.zoom || state.phase !== s.phase) panX = panY = 0;
+    if (
+      state !== s ||
+      ui.group !== model.group ||
+      (["equip", "scout"].includes(s.phase) && ui.selected !== model.selected)
+    ) {
+      rebuildWorld(s, model.group, model.selected);
+    }
+    state = s;
+    ui = model;
+    flat = ui.flat;
+    resize(true);
+  }
+  const observer = new ResizeObserver(() => resize());
   observer.observe(host);
   return {
     update,
+    focus(label, keyboard) {
+      if (!ui || ended) return;
+      const hit = label ? targets.find((t) => t.label === label) : null;
+      front.noteFocus(hit, keyboard);
+      const id = hit?.card ?? ui.inspected;
+      if (id !== hoveredCard) {
+        hoveredCard = id;
+        projectTargets();
+      }
+      drawFrame(performance.now());
+    },
+    pan(dx, dy) {
+      if (!ui?.zoom || ui.page) return;
+      panX = Math.max(-app.screen.width * 0.57, Math.min(app.screen.width * 0.57, panX + dx));
+      panY = Math.max(-app.screen.height * 0.5, Math.min(app.screen.height * 0.5, panY + dy));
+      fitCamera();
+      projectTargets();
+      drawFrame(performance.now());
+    },
     destroy() {
       if (ended) return;
       ended = true;
       observer.disconnect();
+      document.removeEventListener("visibilitychange", visible);
+      front.destroy();
       cancelAnimationFrame(frame);
       const env = LightingEnvironment.main;
       for (const l of lights) {

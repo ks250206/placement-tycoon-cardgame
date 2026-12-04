@@ -11,7 +11,14 @@ import {
 } from "../src/game.js";
 import { marketOffers, strategyOffers, score, slots } from "../src/economy.js";
 import { cards } from "../src/market.js";
-import { legalPlays, matchStart } from "../src/match.js";
+import {
+  clearedTrick,
+  controls,
+  effectHints,
+  seatInfo,
+  sortedHand,
+} from "../src/board/presentation.js";
+import { legalPlays, matchStart, trickCards } from "../src/match.js";
 const card = (id) => cards.find((c) => c.id === id) ?? { id, rank: "JK", suit: "★" };
 function strategy() {
   const s = newGame(1);
@@ -212,4 +219,84 @@ test("4人15試合を合法手だけで完走し、毎手54枚を保存、記録
   assert.deepEqual(s, replay);
   assert.equal(s.round, 15);
   assert.equal(new Set(s.match.ranking).size, 4);
+});
+
+test("場札は提出順に積み、パスでは残り、場流れと8切りで次の山と区別する", () => {
+  let s = table([
+    ["♠3", "♥8", "♦9"],
+    ["♣4", "♣6"],
+    ["♥5", "♠7"],
+    ["♦6", "♣8"],
+  ]);
+  s = play(s, ["♠3"]);
+  s = play(s, ["♣4"]);
+  const pile = () => trickCards(s.match).map((c) => c.id);
+  assert.deepEqual(pile(), ["♠3", "♣4"]);
+  s = transition(s, { type: "pass" });
+  assert.deepEqual(pile(), ["♠3", "♣4"]);
+  s = transition(s, { type: "pass" });
+  s = transition(s, { type: "pass" });
+  assert.deepEqual(pile(), []);
+  s = play(s, ["♣6"]);
+  assert.deepEqual(pile(), ["♣6"]);
+  s = play(s, ["♠7"]);
+  const before = s;
+  s = play(s, ["♣8"], "8");
+  const clearing = clearedTrick(before, s);
+  assert.deepEqual(
+    clearing.pile.map((c) => c.id),
+    ["♣6", "♠7", "♣8"],
+  );
+  assert.deepEqual(
+    clearing.top.map((c) => c.id),
+    ["♣8"],
+  );
+  assert.deepEqual(clearing.effects, ["8"]);
+  assert.deepEqual(pile(), []);
+  assert.deepEqual(
+    s.match.discard.map((c) => c.id),
+    ["♠3", "♣4", "♣6", "♠7", "♣8"],
+  );
+});
+test("発光は装備と合法手・選択中の組に一致し、相手の手番や階段に個人技能が漏れない", () => {
+  let s = table([["♥8", "♠8", "♠7", "♠9", "♣J"], ["♦3"], ["♦4"], ["♦6"]]);
+  const p = s.players[0];
+  p.skills = ["8", "J"];
+  p.equipped = ["8"];
+  const hint = (selection = []) => {
+    const v = playerView(s, 0);
+    return effectHints(v, actions(v), selection);
+  };
+  assert.deepEqual(hint().get("♥8"), ["8切り"]);
+  assert(!hint().has("♣J"));
+  assert.equal(hint(["♠7", "♠8", "♠9"]).size, 0);
+  s.match.top = { kind: "set", rank: 6, cards: [card("♥9")] };
+  assert(!hint().has("♥8"));
+  s.match.revolution = true;
+  s.match.lock = "♠";
+  assert.deepEqual(hint().get("♠8"), ["8切り"]);
+  assert(!hint().has("♥8"));
+  s.active = 1;
+  assert.equal(hint().size, 0);
+  s.players[1].skills = ["7", "9"];
+  s.players[1].equipped = ["9"];
+  const view = playerView(s, 0);
+  assert.deepEqual(seatInfo(view, 1).equipped, ["9リバース"]);
+  assert.deepEqual(view.players[1].hand, []);
+});
+test("♠3返しと4枚革命も予告し、7渡しは渡す札がある場合だけ明示する", () => {
+  const s = table([["♠3", "♣3", "♥3", "♦3", "♠7", "♥8"], ["♦4"], ["♠6"], ["♦6"]]);
+  const opts = () => actions(playerView(s, 0));
+  const hints = (ids) => effectHints(playerView(s, 0), opts(), ids);
+  assert.deepEqual(hints(["♠3", "♣3", "♥3", "♦3"]).get("♠3"), ["革命"]);
+  s.match.top = { kind: "set", rank: -1, cards: [card("jokerI")] };
+  assert.deepEqual(hints([]).get("♠3"), ["♠3返し"]);
+  s.match.top = null;
+  assert(controls(s, opts(), ["♠7"], false).some((b) => b.command.ui === "gift"));
+  s.players[0].hand = [card("♠7")];
+  assert(!hints([]).has("♠7"));
+  assert.deepEqual(
+    sortedHand(["jokerI", "♠2", "♦Q", "♣3", "♣A"].map(card)).map((c) => c.id),
+    ["♣3", "♦Q", "♣A", "♠2", "jokerI"],
+  );
 });

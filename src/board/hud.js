@@ -1,0 +1,489 @@
+import { factions, rules, score, skills } from "../economy.js";
+import { phases, turnName, hasTurn, seatInfo } from "./presentation.js";
+import { box, text } from "./print.js";
+
+export const sans = '"Noto Sans CJK JP","Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif';
+const serif = 'Georgia,"Yu Mincho","Noto Serif CJK JP",serif';
+const light = "#f8efd9",
+  muted = "#c1c4b1",
+  gold = "#eac777";
+const seatColors = ["#84c8e5", "#ef9f85", "#a8d294", "#d6a6df"];
+const seatBases = ["#203d4d", "#543432", "#2f4738", "#48394e"];
+let measure;
+function widthOf(value, size, weight = 600) {
+  measure ??= document.createElement("canvas").getContext("2d");
+  measure.font = weight + " " + size + "px " + sans;
+  return Math.ceil(measure.measureText(value).width);
+}
+function line(c, value, x, y, size, color = light, align = "left", font = sans, weight = 600, max) {
+  c.font = weight + " " + size + "px " + font;
+  c.fillStyle = color;
+  c.textAlign = align;
+  c.textBaseline = "middle";
+  c.fillText(String(value), x, y, max);
+}
+function gradient(c, x, y, w, h, a, b) {
+  const g = c.createLinearGradient(x, y, x + w, y + h);
+  g.addColorStop(0, a);
+  g.addColorStop(1, b);
+  return g;
+}
+function lineAcross(c, x, y, w, color) {
+  c.fillStyle = color;
+  c.fillRect(x, y, w, 1);
+}
+function button(c, x, y, w, h, caption, primary = false) {
+  const fill = primary
+    ? gradient(c, x, y, 0, h, "#f4d995", "#c79a50")
+    : gradient(c, x, y, 0, h, "#31413e", "#20322f");
+  box(c, x, y, w, h, 5, fill, primary ? "#f6e3ae" : "#7c8068", 1.2);
+  line(
+    c,
+    caption,
+    x + w / 2,
+    y + h / 2,
+    Math.min(15, h * 0.46),
+    primary ? "#302719" : light,
+    "center",
+    sans,
+    700,
+    w - 8,
+  );
+}
+function region(x, y, w, h, label, command, details = {}) {
+  return { x, y, w, h, label, command, ...details };
+}
+
+export function hudLayout(w, h, s, ui) {
+  const narrow = w < 630,
+    short = h < 520;
+  const pad = Math.round(Math.max(7, Math.min(26, w * 0.018)));
+  const gap = short ? 4 : narrow ? 5 : 9;
+  const cols = narrow && h > w ? 2 : 4;
+  const inset = Math.max(pad, (w - 1510) / 2);
+  const tileW = (w - inset * 2 - (cols - 1) * gap) / cols;
+  const topBar = short ? 35 : narrow ? 45 : 59;
+  const font = short ? 10 : narrow ? 11 : 12;
+  const badgeH = font + 5;
+  const rows = s.players.map((p) => {
+    const lines = [[]];
+    let used = 0;
+    for (const id of p.equipped) {
+      const name = id === "J" ? "J 11バック" : skills[id],
+        width = widthOf(name, font) + 11;
+      if (used && used + width > tileW - 17 - 25) {
+        lines.push([]);
+        used = 0;
+      }
+      lines.at(-1).push({ name, width });
+      used += width + 4;
+    }
+    return lines;
+  });
+  const namesY = short ? 10 : 14,
+    statsY = short ? 27 : 36;
+  const badgeY = short ? 36 : 49;
+  const tileH = badgeY + badgeH * Math.max(...rows.map((r) => r.length)) + (short ? 3 : 8);
+  const gridY = topBar + (short ? 3 : 6);
+  const headerH = gridY + (tileH + gap) * (4 / cols) + 1;
+  const buttonWidths = ui.buttons.map((b) =>
+    Math.max(51, widthOf(b.label, narrow ? 13 : 15, 700) + (narrow ? 16 : 27)),
+  );
+  const total =
+    buttonWidths.reduce((a, b) => a + b, 0) + Math.max(0, buttonWidths.length - 1) * gap;
+  const twoRows = narrow && total + 115 > w - pad * 2;
+  const footH = short ? (twoRows ? 57 : 40) : twoRows ? 77 : narrow ? 53 : 64;
+  const available = Math.max(80, h - headerH - footH);
+  const handPhase = ["dealt", "strategy", "scout", "equip", "match"].includes(s.phase);
+  const cardW = Math.min(
+    narrow ? 97 : 165,
+    Math.max(short ? 54 : 76, available * (short ? 0.26 : 0.235)),
+    w * 0.215,
+  );
+  const handH = handPhase && s.players[0].count ? cardW * 1.389 : 0;
+  const boardTop = headerH + (short ? 1 : 7);
+  const boardBottom = Math.max(
+    boardTop + 48,
+    h - footH - handH * (s.phase === "match" ? 0.61 : 0.75),
+  );
+  return {
+    w,
+    h,
+    narrow,
+    short,
+    pad,
+    gap,
+    inset,
+    tileW,
+    tileH,
+    cols,
+    rows,
+    font,
+    badgeH,
+    namesY,
+    statsY,
+    badgeY,
+    gridY,
+    topBar,
+    headerH,
+    footH,
+    buttonWidths,
+    total,
+    twoRows,
+    handH,
+    cardW,
+    boardTop,
+    boardBottom,
+  };
+}
+export function header(c, m, s, hits) {
+  const { w, pad, topBar, gridY, inset, tileW, tileH, gap, cols, narrow, short } = m;
+  c.fillStyle = gradient(c, 0, 0, w, topBar, "#142e2e", "#142321");
+  c.fillRect(0, 0, w, topBar);
+  lineAcross(c, 0, topBar - 2, w, "#a88b50");
+  const [number, phase] = phases[s.phase];
+  const crest = narrow || short ? 0 : 43;
+  if (crest) {
+    const mid = topBar / 2;
+    c.beginPath();
+    c.arc(pad + 17, mid, 16, 0, Math.PI * 2);
+    c.strokeStyle = "#b99b59";
+    c.stroke();
+    text(c, "♛", pad + 17, mid, 22, gold);
+  }
+  const left = pad + crest;
+  line(
+    c,
+    "ROUND  " + String(s.round).padStart(2, "0") + " / " + s.rounds + "   ·   " + number,
+    left,
+    topBar * 0.28,
+    short ? 9 : 10,
+    gold,
+    "left",
+    serif,
+    700,
+  );
+  line(c, phase, left, topBar * 0.69, short ? 15 : narrow ? 16 : 21, light, "left", serif);
+  const turnW = Math.min(narrow ? 130 : 237, w * 0.33);
+  const turnH = topBar * 0.67,
+    tx = (w - turnW) / 2,
+    ty = (topBar - turnH) / 2;
+  box(c, tx, ty, turnW, turnH, turnH / 2, s.active === 0 ? "#3f4c37" : "#30423e", "#bd9e59", 1.4);
+  line(
+    c,
+    (hasTurn(s) ? "◆  " : "") + turnName(s),
+    w / 2,
+    topBar / 2,
+    narrow || short ? 13 : 19,
+    "#fddf91",
+    "center",
+    sans,
+    700,
+    turnW - 10,
+  );
+  const mw = narrow || short ? 69 : 116,
+    mx = w - pad - mw;
+  button(c, mx, ty, mw, turnH, narrow || short ? "メニュー" : "☰  卓メニュー");
+  hits.push(region(mx, ty, mw, turnH, "卓メニュー", { ui: "menu", page: "menu" }));
+  s.players.forEach((p, i) => {
+    const x = inset + (i % cols) * (tileW + gap),
+      y = gridY + Math.floor(i / cols) * (tileH + gap);
+    const info = seatInfo(s, i),
+      active = hasTurn(s) && i === s.active;
+    box(
+      c,
+      x + 1,
+      y + 1,
+      tileW - 2,
+      tileH - 2,
+      6,
+      gradient(c, x, y, tileW, tileH, seatBases[i], "#1c2b2a"),
+      active ? gold : "#777963",
+      active ? 2.6 : 1,
+    );
+    box(c, x + 4, y + 6, 3, tileH - 12, 1.5, active ? gold : seatColors[i]);
+    const px = x + (short ? 10 : 13),
+      labelX = px + (tileW < 115 ? 0 : 24);
+    if (labelX !== px)
+      line(c, "P" + (i + 1), px, y + m.namesY, 10, seatColors[i], "left", serif, 700);
+    line(c, p.name, labelX, y + m.namesY, short ? 12 : narrow ? 14 : 17, light);
+    if (info.state) {
+      const sw = short ? 31 : 36;
+      box(c, x + tileW - sw - 7, y + 4, sw, short ? 14 : 19, 4, active ? "#e2c57e" : "#39453e");
+      line(
+        c,
+        info.state,
+        x + tileW - sw / 2 - 7,
+        y + (short ? 11 : 13.5),
+        short ? 10 : 11,
+        active ? "#28302b" : muted,
+        "center",
+      );
+    }
+    const infoLine =
+      (["match", "dealt", "equip", "scout", "settlement", "finished"].includes(s.phase)
+        ? "手札 " + info.count + "枚"
+        : "駒 " + info.workers) +
+      "   ·   " +
+      info.gold +
+      " G   ·   " +
+      info.vp +
+      " VP";
+    line(
+      c,
+      infoLine,
+      px,
+      y + m.statsY,
+      short ? 10 : narrow ? 11 : 13,
+      "#e4e5d3",
+      "left",
+      sans,
+      500,
+      tileW - 17,
+    );
+    let bx = px + 25,
+      by = y + m.badgeY;
+    line(c, "装備", px, by + m.badgeH / 2, m.font - 1, muted);
+    if (!p.equipped.length) line(c, "なし", bx, by + m.badgeH / 2, m.font, muted);
+    m.rows[i].forEach((row) => {
+      bx = px + 25;
+      for (const badge of row) {
+        box(c, bx, by, badge.width, m.badgeH - 1, 3, "#e5ca8c");
+        line(c, badge.name, bx + badge.width / 2, by + m.badgeH / 2, m.font, "#38301e", "center");
+        bx += badge.width + 4;
+      }
+      by += m.badgeH;
+    });
+    hits.push(
+      region(
+        x,
+        y,
+        tileW,
+        tileH,
+        p.name +
+          "の情報、" +
+          (info.state ? info.state + "、" : "") +
+          infoLine +
+          "、有効技能 " +
+          (info.equipped.join("、") || "なし"),
+        { ui: "menu", page: "seat" + i },
+      ),
+    );
+  });
+}
+function hint(s, ui) {
+  if (s.phase === "finished") return "最終得点  ·  配置VP ＋ 同盟VP";
+  if (s.phase === "settlement") return "順位賞金と連敗ボーナス";
+  if (s.active !== 0) return s.players[s.active].name + " が考えています";
+  if (ui.gift) return "7渡し  ·  渡す手札を1枚選択";
+  if (s.phase === "match") {
+    if (ui.selected.length) {
+      const names = [...new Set(ui.selected.flatMap((id) => ui.effects.get(id) ?? []))];
+      const legal = ui.buttons.some((b) => b.command.type === "play");
+      return legal
+        ? ui.selected.join("  ") + (names.length ? "   ✦ " + names.join("・") : "")
+        : ui.selected.join("  ") + "　組み合わせを選択";
+    }
+    return ui.options.some((a) => a.type === "play")
+      ? ui.effects.size
+        ? "✦ 光る札は効果を発動できます"
+        : "場に出す手札を選択"
+      : "出せる札がありません";
+  }
+  return {
+    market: "欲しいカードのマスを選択",
+    strategy: "ワーカーを置くマスを選択",
+    dealt: "配られた手札を確認",
+    scout: "交換する手札を1枚選択",
+    equip: "この試合の技能を選択",
+    contract: "主契約する派閥を選択",
+  }[s.phase];
+}
+export function footer(c, m, s, ui, hits) {
+  const { w, h, footH, pad, gap, short, narrow } = m;
+  c.fillStyle = gradient(c, 0, 0, w, footH, "#162c2b", "#202b24");
+  c.fillRect(0, 0, w, footH);
+  lineAcross(c, 0, 1, w, "#b69b61");
+  const label = hint(s, ui);
+  const textW = m.twoRows ? w - 2 * pad : w - 2 * pad - m.total - (m.total ? gap * 2 : 0);
+  const cy = m.twoRows ? (short ? 12 : 17) : footH / 2;
+  if (!short && !narrow) {
+    line(
+      c,
+      s.phase === "match" ? "YOUR HAND   /   " + s.players[0].count : "PLACEMENT TYCOON",
+      pad,
+      cy - 12,
+      10,
+      gold,
+      "left",
+      serif,
+    );
+    line(c, label, pad, cy + 8, 15, light, "left", sans, 600, textW);
+  } else line(c, label, pad, cy, short ? 12 : 13, light, "left", sans, 600, textW);
+  let x = w - pad - m.total;
+  const bh = short ? 29 : 36,
+    y = m.twoRows ? footH - bh - (short ? 3 : 7) : (footH - bh) / 2;
+  ui.buttons.forEach((b, i) => {
+    const bw = m.buttonWidths[i];
+    button(c, x, y, bw, bh, b.label, b.primary);
+    hits.push(region(x, y + h - footH, bw, bh, b.label, b.command));
+    x += bw + gap;
+  });
+}
+const help = [
+  "4人で15ラウンド遊び、最終VPが最も高い人が優勝します。同点は共同優勝です。",
+  "ドラフトは左の3から右の2へ強くなります。1枚の確保にワーカー1人と表示額のGを使います。",
+  "手札配布後、残った駒を銀行、投資、技能、派閥、得点に配置します。同盟の保持は2 VPです。",
+  "大富豪では同じ枚数・種類でより強い札を重ねます。パスすると場が流れるまで待機します。",
+  "光る手札は効果を使える組み合わせに含まれます。個人技能は対応する数字の組だけで発動します。通常の提出も選べます。",
+  "装備中の技能は上の4席に表示されます。席を押すと、所有技能や確保札も確認できます。",
+  "試合の順位賞金は次回へ持ち越します。VPは配置と同盟で獲得します。",
+];
+function pageCopy(page, s) {
+  if (page === "help") return ["遊び方", help];
+  if (page === "log")
+    return ["行動履歴", s.log.length ? [...s.log].reverse() : ["まだ行動はありません。"]];
+  if (page.startsWith("seat")) {
+    const i = Number(page.slice(4)),
+      p = s.players[i];
+    return [
+      p.name + " の情報",
+      [
+        "所持金　" + p.gold + " G　　　手札　" + p.count + " 枚",
+        "ワーカー　" +
+          p.workers +
+          " / " +
+          p.totalWorkers +
+          " 人" +
+          (p.upgrade ? "（次回増員）" : ""),
+        "得点　" + score(s, i) + " VP　（配置 " + p.vp + " ＋ 同盟 " + (score(s, i) - p.vp) + "）",
+        "有効技能　" + (p.equipped.map((k) => skills[k]).join("・") || "なし"),
+        "所有技能　" + (p.skills.map((k) => skills[k]).join("・") || "なし"),
+        "確保札　" + (p.reserved.map((card) => card.id).join("　") || "なし"),
+        "主契約　" + (factions[p.contract] ?? "なし"),
+        "投資 " + p.investments + " 件　　　" + p.streak + " 連敗",
+      ],
+    ];
+  }
+  return [
+    "派閥・共有ルール",
+    [
+      "配置順　" + s.order.map((id) => s.players[id].name).join(" → "),
+      "共有ルール　" + (s.rules.map((k) => rules[k]).join("・") || "基本ルール"),
+      ...(s.pool.some(Boolean)
+        ? ["未配布札　" + s.pool.map((c) => c?.id ?? "非公開").join("・")]
+        : []),
+      ...factions.map(
+        (f, i) =>
+          f +
+          "　" +
+          s.players.map((p, j) => "P" + (j + 1) + " " + p.influence[i]).join(" / ") +
+          "　同盟 " +
+          (s.players[s.allies[i]]?.name ?? "なし") +
+          "　" +
+          (s.shared[i]
+            ? "共有有効"
+            : s.players.reduce((n, p) => n + p.influence[i], 0) >= 6
+              ? "次回解禁"
+              : "未解禁"),
+      ),
+    ],
+  ];
+}
+function wrap(value, width, size) {
+  const result = [];
+  let buf = "";
+  for (const ch of value) {
+    if (buf && widthOf(buf + ch, size) > width) {
+      result.push(buf);
+      buf = ch;
+    } else buf += ch;
+  }
+  if (buf) result.push(buf);
+  return result;
+}
+export function modal(c, m, s, ui, hits, rect) {
+  const { w, h, x, y } = rect,
+    pad = m.short ? 14 : 20,
+    font = m.short ? 13 : 15;
+  const menu = ui.page === "menu";
+  const [title, copy] = menu ? ["卓メニュー", []] : pageCopy(ui.page, s);
+  box(c, 1, 1, w - 2, h - 2, 10, gradient(c, 0, 0, w, h, "#213d39", "#172926"), "#d8b671", 2);
+  box(c, 6, 6, w - 12, h - 12, 7, null, "#74816a", 1);
+  line(c, title, pad, pad + 13, m.short ? 19 : 23, gold, "left", serif);
+  const close = (cx, cy, cw, ch, label, cmd, primary = false) => {
+    button(c, cx, cy, cw, ch, label, primary);
+    hits.push(region(x + cx, y + cy, cw, ch, label, cmd));
+  };
+  close(w - pad - 67, pad - 1, 67, 29, "閉じる", { ui: "close" });
+  const top = pad + 43,
+    bottom = h - pad - 36;
+  lineAcross(c, pad, top - 6, w - 2 * pad, "#7c805f");
+  if (menu) {
+    const items = [
+      ["遊び方", { ui: "menu", page: "help" }],
+      ["派閥・共有ルール", { ui: "menu", page: "factions" }],
+      ["行動履歴", { ui: "menu", page: "log" }],
+      ["CPU早送り " + (ui.fast ? "ON" : "OFF"), { ui: "fast" }],
+      [ui.flat ? "斜め視点へ" : "真上から見る", { ui: "flat" }],
+      [ui.zoom ? "全景に戻す" : "盤面を拡大", { ui: "zoom" }],
+    ];
+    const gap = 8,
+      cw = (w - pad * 2 - gap) / 2,
+      ch = Math.min(49, (h - top - pad - 16) / 3);
+    items.forEach(([label, cmd], i) =>
+      close(pad + (i % 2) * (cw + gap), top + Math.floor(i / 2) * (ch + gap), cw, ch, label, cmd),
+    );
+    return title;
+  }
+  const lh = font * 1.65,
+    per = Math.max(1, Math.floor((bottom - top - 8) / lh));
+  const rows = copy.flatMap((row) => wrap(row, w - pad * 2, font));
+  const pages = Math.ceil(rows.length / per) || 1,
+    page = Math.min(ui.index, pages - 1);
+  const shown = rows.slice(page * per, (page + 1) * per);
+  shown.forEach((value, i) =>
+    line(c, value, pad, top + 12 + i * lh, font, light, "left", sans, 500),
+  );
+  close(pad, h - pad - 29, 66, 29, "メニュー", { ui: "menu", page: "menu" });
+  if (pages > 1) {
+    const right = w - pad;
+    line(c, page + 1 + " / " + pages, right - 95, h - pad - 14, 13, muted, "center");
+    if (page > 0)
+      close(right - 179, h - pad - 29, 58, 29, "前へ", { ui: "index", index: page - 1 });
+    if (page + 1 < pages)
+      close(right - 63, h - pad - 29, 63, 29, "次へ", { ui: "index", index: page + 1 });
+  }
+  return [title, ...shown].join("　");
+}
+export function phaseBanner(c, w, h, s) {
+  const [number, name, english] = phases[s.phase];
+  const cut = Math.min(27, w * 0.055);
+  c.beginPath();
+  c.moveTo(cut, 3);
+  c.lineTo(w - cut, 3);
+  c.lineTo(w - 2, h / 2);
+  c.lineTo(w - cut, h - 3);
+  c.lineTo(cut, h - 3);
+  c.lineTo(2, h / 2);
+  c.closePath();
+  c.fillStyle = gradient(c, 0, 0, w, h, "#162f35", "#24413a");
+  c.fill();
+  c.lineWidth = 3;
+  c.strokeStyle = "#debd77";
+  c.stroke();
+  lineAcross(c, cut + 11, 9, w - 2 * cut - 22, "#968453");
+  lineAcross(c, cut + 11, h - 10, w - 2 * cut - 22, "#968453");
+  line(
+    c,
+    "ROUND " + String(s.round).padStart(2, "0") + "   ·   PHASE " + number,
+    w / 2,
+    h * 0.24,
+    h * 0.115,
+    gold,
+    "center",
+    serif,
+  );
+  line(c, name, w / 2, h * 0.52, h * 0.31, light, "center", serif, 700, w - 2 * cut - 16);
+  line(c, english.toUpperCase(), w / 2, h * 0.78, h * 0.11, gold, "center", serif, 600);
+}

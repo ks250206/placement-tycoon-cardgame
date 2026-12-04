@@ -1,6 +1,8 @@
-import { ranks, suits } from "../market.js";
+import { effectNames } from "./presentation.js";
+import { trickCards } from "../match.js";
+import { ranks } from "../market.js";
 import { marketOffers, strategyOffers, score, factions, skills, slots, level } from "../economy.js";
-import { surface, paper, box, plaque, text, shadow, frame, inks, gold } from "./print.js";
+import { surface, paper, box, plaque, text, shadow, frame, inks, seedRandom } from "./print.js";
 export const groups = ["経済・勝利点", "共有ルール・スキル", "派閥・外交"];
 const titles = {
   market: ["Card Market", "配布前のカード確保"],
@@ -24,24 +26,25 @@ export const seats = [
 export const matSize = [336, 376];
 
 function ribbon(c, label, y) {
-  const center = boardWidth / 2;
+  const center = c.canvas.width / 2;
   c.strokeStyle = "#ae8954";
   c.lineWidth = 1.5;
   for (const side of [-1, 1]) {
     c.beginPath();
     c.moveTo(center + side * 205, y);
-    c.lineTo(center + side * 547, y);
+    c.lineTo(center + side * (center - 54), y);
     c.stroke();
-    text(c, "❖", center + side * 553, y, 17, "#997445");
+    text(c, "❖", center + side * (center - 48), y, 17, "#997445");
   }
   plaque(c, center, y - 22, 390, 44, label, 23);
 }
-let parchment;
+const parchment = new Map();
 function title(c, s) {
-  parchment ??= surface(boardWidth, boardDepth, paper);
-  c.drawImage(parchment, 0, 0);
-  text(c, "✦", 700, 44, 22, "#997539");
-  text(c, titles[s.phase][0], 700, 105, 67, "#302c26");
+  const w = c.canvas.width;
+  if (!parchment.has(w)) parchment.set(w, surface(w, boardDepth, paper));
+  c.drawImage(parchment.get(w), 0, 0);
+  text(c, "✦", w / 2, 43, 22, "#997539");
+  text(c, titles[s.phase][0], w / 2, 105, w < 1000 ? 56 : 67, "#302c26");
   ribbon(c, titles[s.phase][1], 185);
 }
 function tile(c, x, y, w, h, fill) {
@@ -52,17 +55,24 @@ function tile(c, x, y, w, h, fill) {
 function footer(c, line) {
   c.strokeStyle = "#af8d5c";
   c.beginPath();
-  c.moveTo(85, 750);
-  c.lineTo(1315, 750);
+  c.moveTo(34, 750);
+  c.lineTo(c.canvas.width - 34, 750);
   c.stroke();
-  text(c, line, 700, 791, 25, "#4b392a");
+  text(
+    c,
+    line,
+    c.canvas.width / 2,
+    791,
+    Math.min(25, (c.canvas.width - 60) / Math.max(1, line.length)),
+    "#4b392a",
+  );
 }
 function addPiece(layout, type, x, y, details = {}) {
-  layout.pieces.push({ type, x: x - boardWidth / 2, z: y - boardDepth / 2, ...details });
+  layout.pieces.push({ type, x: x - layout.width / 2, z: y - boardDepth / 2, ...details });
 }
 function target(layout, x, y, w, h, label, command, disabled = false, height = 21) {
   layout.targets.push({
-    x: x - boardWidth / 2,
+    x: x - layout.width / 2,
     z: y - boardDepth / 2,
     w,
     h,
@@ -73,37 +83,47 @@ function target(layout, x, y, w, h, label, command, disabled = false, height = 2
   });
 }
 function drawMarket(c, s, layout) {
-  const order = ["A", "2", ...ranks.slice(0, 11)],
+  const order = ranks,
     rows = ["♠", "♥", "♦", "♣"];
   const grid = marketOffers(s),
-    cw = 92,
-    ch = 89,
-    left = 120,
+    cw = layout.portrait ? 54 : 92,
+    ch = layout.portrait ? 98 : 89,
+    left = layout.portrait ? 52 : 120,
     top = 310;
   order.forEach((r, i) => {
     const x = left + i * cw;
     box(c, x, 234, cw - 6, 58, 7, "#374047", "#a38152", 2);
-    text(c, r, x + (cw - 6) / 2, 265, 38, "#fff0c8");
+    text(
+      c,
+      r === "A" ? "A/1" : r,
+      x + (cw - 6) / 2,
+      265,
+      r === "A" ? (layout.portrait ? 25 : 31) : 38,
+      "#fff0c8",
+    );
   });
   rows.forEach((suit, row) => {
     const y = top + row * (ch + 9),
       ink = ["♥", "♦"].includes(suit) ? "#9b3c35" : "#29383a";
-    text(c, suit, 74, y + ch / 2, 42, ink);
+    text(c, suit, layout.portrait ? 30 : 74, y + ch / 2, layout.portrait ? 30 : 42, ink);
     order.forEach((r, col) => {
       const x = left + col * cw,
         o = grid.find((o) => o.id === suit + r),
         owner = s.players.findIndex((p) => p.name === o.owner);
       tile(c, x, y, cw - 6, ch, owner >= 0 ? "#d1b680" : o.enabled ? "#f5e4bc" : "#d7c9ab");
       if (owner >= 0) {
-        shadow(c, x + 48, y + 49, 39, 23);
-        addPiece(layout, "worker", x + 41, y + 55, { seat: owner, size: 70 });
+        shadow(c, x + cw / 2, y + 49, cw * 0.42, 23);
+        addPiece(layout, "worker", x + (cw - 6) / 2, y + 55, {
+          seat: owner,
+          size: layout.portrait ? 43 : 70,
+        });
       } else text(c, suit, x + (cw - 6) / 2, y + 30, 40, ink);
       text(
         c,
         owner >= 0 ? "P" + (owner + 1) : o.cost + " G",
         x + (cw - 6) / 2,
         y + 68,
-        22,
+        layout.portrait ? 20 : 22,
         "#675033",
       );
       target(
@@ -169,20 +189,62 @@ function drawStrategy(c, s, layout, group) {
     sets = [all.slice(0, 6), all.slice(6, 14), all.slice(14)],
     offers = sets[group];
   groups.forEach((name, i) => {
-    const x = 204 + i * 363;
-    plaque(c, x + 132, 228, 273, 60, name, 24, i === group ? "#29584e" : "#494039");
-    target(layout, x - 4, 228, 273, 60, name, { group: i });
+    const tw = layout.portrait ? 232 : 273;
+    const x = layout.portrait ? 27 + i * 244 : 200 + i * 363;
+    plaque(
+      c,
+      x + tw / 2,
+      228,
+      tw,
+      60,
+      name,
+      layout.portrait ? 22 : 24,
+      i === group ? "#29584e" : "#494039",
+    );
+    target(layout, x, 228, tw, 60, name, { group: i });
   });
   if (group === 2) {
-    factionTracks(c, s, layout, offers);
+    if (layout.portrait) {
+      ["支援", "外交", "2 VP", "3 VP"].forEach((n, i) =>
+        text(c, n, 297 + i * 126, 320, 21, "#675233"),
+      );
+      factions.forEach((name, f) => {
+        const y = 346 + f * 75;
+        text(c, name, 128, y + 17, 27, "#423726");
+        text(
+          c,
+          s.players.map((p, i) => "P" + (i + 1) + "·" + p.influence[f]).join(" "),
+          128,
+          y + 45,
+          17,
+          "#665639",
+        );
+        offers.slice(f * 4, f * 4 + 4).forEach((o, i) => {
+          const x = 242 + i * 126;
+          tile(c, x, y, 109, 59, o.enabled ? "#f8e9c3" : "#d7c8aa");
+          text(c, o.cost + " G", x + 54, y + 29, 24, "#51402d");
+          target(
+            layout,
+            x,
+            y,
+            109,
+            59,
+            o.label + " " + o.cost + "G",
+            { type: "place", id: o.id },
+            !o.enabled,
+          );
+        });
+      });
+      footer(c, "同盟は影響力4以上、保持中は +2 VP");
+    } else factionTracks(c, s, layout, offers);
     return;
   }
-  const cols = group === 0 ? 3 : 4;
-  const w = 1260 / cols - 12,
+  const cols = layout.portrait ? 2 : group === 0 ? 3 : 4;
+  const w = (layout.width - (layout.portrait ? 54 : 140)) / cols - 12,
     rows = Math.ceil(offers.length / cols),
     h = Math.min(150, 390 / rows - 10);
   offers.forEach((o, i) => {
-    const x = 74 + (i % cols) * (w + 12),
+    const x = (layout.portrait ? 33 : 74) + (i % cols) * (w + 12),
       y = 326 + Math.floor(i / cols) * (h + 10);
     tile(c, x, y, w, h, o.enabled ? "#f6e4bc" : "#dbccaf");
     text(c, o.label, x + w / 2, y + h * 0.34, 28, "#382f27");
@@ -223,57 +285,119 @@ function drawStrategy(c, s, layout, group) {
       " G",
   );
 }
-function drawHand(c, s, layout, selected, match) {
-  const p = s.players[0],
-    hand = p.hand
-      .slice()
-      .sort(
-        (a, b) =>
-          ranks.indexOf(a.rank) - ranks.indexOf(b.rank) ||
-          suits.indexOf(a.suit) - suits.indexOf(b.suit),
-      );
-  if (match) {
-    box(c, 300, 238, 800, 230, 23, "#713d36", "#a48148", 5);
-    box(c, 313, 250, 774, 205, 16, null, "#caa869", 2);
-    if (!s.match.top) {
-      text(c, "♛", 700, 320, 62, "#986b50");
-      text(c, "空の場", 700, 393, 25, "#e8d5ae");
+let felt;
+function matchCloth(c, w, h) {
+  const gradient = c.createRadialGradient(w * 0.48, h * 0.43, 20, w / 2, h / 2, w * 0.61);
+  gradient.addColorStop(0, "#35675b");
+  gradient.addColorStop(0.64, "#234c45");
+  gradient.addColorStop(1, "#122e2c");
+  c.fillStyle = gradient;
+  c.fillRect(0, 0, w, h);
+  const random = seedRandom(864);
+  for (let n = 0; n < 34000; n++) {
+    c.fillStyle = n % 2 ? "rgba(235,242,203,.055)" : "rgba(3,16,14,.1)";
+    c.fillRect(random() * w, random() * h, 2, 1);
+  }
+  frame(c, w, h, "#ba9e62");
+  for (const inset of [27, 35])
+    box(c, inset, inset, w - inset * 2, h - inset * 2, 36, null, "#879373", 2);
+  c.save();
+  c.setLineDash([6, 8]);
+  box(c, 54, 55, w - 108, h - 110, 40, null, "#899677", 1.5);
+  c.restore();
+  for (const x of [227, w - 227]) {
+    for (const y of [252, h - 252]) {
+      c.save();
+      c.translate(x, y);
+      c.rotate(Math.PI / 4);
+      for (const r of [34, 43]) box(c, -r, -r, r * 2, r * 2, 6, null, "#587665", 2);
+      c.restore();
     }
-    const top = s.match.top?.cards ?? [];
-    top.forEach((card, i) =>
-      addPiece(layout, "card", 700 + (i - (top.length - 1) / 2) * 72, 354, {
+  }
+  text(c, "♠", 227, 252, 37, "#69836a");
+  text(c, "♥", w - 227, 252, 37, "#69836a");
+  text(c, "♣", 227, h - 252, 37, "#69836a");
+  text(c, "♦", w - 227, h - 252, 37, "#69836a");
+}
+function drawMatch(c, s, layout, clearing) {
+  felt ??= surface(boardWidth, boardDepth, matchCloth);
+  const mid = layout.width / 2;
+  c.drawImage(felt, 0, 0, layout.width, boardDepth);
+  text(c, "D A I F U G O", mid, 98, 38, "#ddc68c");
+  const top = clearing?.top ?? s.match.top?.cards ?? [],
+    pile = clearing?.pile ?? trickCards(s.match);
+  const effects = (clearing?.effects ?? s.match.lastEffects ?? []).map((id) => effectNames[id]);
+  const last = top.map((card) => card.id.replace("joker", "JK ")).join("   ");
+  const player = top.length ? s.players[s.match.last].name : "";
+  text(
+    c,
+    !top.length
+      ? "新しい場"
+      : effects.length
+        ? player + "　✦ " + effects.join("・")
+        : player + " の場札",
+    mid,
+    169,
+    32,
+    effects.length && top.length ? "#ffe394" : "#ede8cd",
+  );
+  const older = pile.length - top.length;
+  const count = top.length;
+  // Pack older cards close to the centre. The newest combination keeps its corners exposed.
+  const step = Math.min(55, (layout.width * 0.57) / Math.max(1, count - 1));
+  pile.forEach((card, i) => {
+    const old = i < older,
+      offset = i - older - (count - 1) / 2;
+    addPiece(
+      layout,
+      "card",
+      old ? mid - 22 + Math.sin(i * 5.7) * 24 : mid + 11 + offset * step,
+      old ? 409 + Math.cos(i * 3.3) * 18 : 402 + Math.abs(offset) * 3,
+      {
         card,
-        size: 110,
-        turn: (i - (top.length - 1) / 2) * 3,
+        size: 161,
+        turn: old ? -13 + ((i * 7) % 25) : 4 - offset * 3,
         zone: "played",
         layer: i,
-      }),
+      },
     );
-    text(
-      c,
-      [
-        s.match.revolution ? "革命中" : "通常",
-        s.match.back ? "11バック" : null,
-        s.match.lock ? "縛り " + s.match.lock : null,
-        s.match.direction === 1 ? "時計回り" : "反時計回り",
-      ]
-        .filter(Boolean)
-        .join("　/　"),
-      700,
-      502,
-      23,
-      "#563e2a",
-    );
-  } else if (s.phase === "equip") {
+  });
+  if (!pile.length) {
+    box(c, mid - 79, 302, 158, 213, 12, null, "#759583", 2);
+    text(c, "♛", mid, 410, 75, "#76917a");
+  } else shadow(c, mid + 8, 434, 147 + (step * (count - 1)) / 2, 135);
+  text(c, last || "最初の札を出してください", mid, 600, last ? 34 : 27, "#f5e8be");
+  const conditions = [
+    s.match.revolution ? "革命中" : "通常",
+    s.match.back && "11バック",
+    s.match.lock && "縛り " + s.match.lock,
+    s.match.direction === 1 ? "時計回り" : "反時計回り",
+  ];
+  text(
+    c,
+    clearing ? "場が流れます" : conditions.filter(Boolean).join("　 / 　"),
+    mid,
+    687,
+    29,
+    "#e0d2a6",
+  );
+}
+function drawHand(c, s, layout, selected) {
+  const p = s.players[0];
+  if (s.phase === "equip") {
     p.skills.forEach((id, i) => {
-      const x = 700 + (i - (p.skills.length - 1) / 2) * 225;
-      tile(c, x - 102, 292, 204, 155, selected.includes(id) ? "#b6cba6" : "#efddb7");
-      text(c, id, x, 342, 61, "#51402d");
-      text(c, skills[id], x, 405, 26, "#46392d");
+      const x = layout.portrait
+        ? layout.width / 2 +
+          ((i % 3) - (Math.min(3, p.skills.length - Math.floor(i / 3) * 3) - 1) / 2) * 225
+        : 700 + (i - (p.skills.length - 1) / 2) * 225;
+      const dy = layout.portrait ? Math.floor(i / 3) * 172 : 0;
+      tile(c, x - 102, 292 + dy, 204, 155, selected.includes(id) ? "#b6cba6" : "#efddb7");
+      text(c, id, x, 342 + dy, 61, "#51402d");
+      text(c, skills[id], x, 405 + dy, 26, "#46392d");
       target(
         layout,
         x - 102,
-        292,
+        292 + dy,
         204,
         155,
         skills[id] + "を選択",
@@ -281,10 +405,17 @@ function drawHand(c, s, layout, selected, match) {
         !selected.includes(id) && selected.length >= slots(p),
       );
     });
-    text(c, "装備枠　" + selected.length + " / " + slots(p), 700, 493, 26, "#624d39");
+    text(
+      c,
+      "装備枠　" + selected.length + " / " + slots(p),
+      layout.width / 2,
+      layout.portrait ? 671 : 493,
+      26,
+      "#624d39",
+    );
   } else if (s.phase === "scout") {
     s.pool.forEach((card, i) => {
-      const x = 580 + i * 240;
+      const x = layout.width / 2 - 120 + i * 240;
       shadow(c, x + 7, 367, 78, 93);
       if (card) addPiece(layout, "card", x, 355, { card, size: 119 });
       else addPiece(layout, "back", x, 355, { size: 119 });
@@ -301,40 +432,17 @@ function drawHand(c, s, layout, selected, match) {
       );
     });
   } else {
-    addPiece(layout, "deck", 700, 359, { size: 119 });
-    shadow(c, 705, 374, 100, 100);
-    text(c, "DRAW PILE", 700, 484, 21, "#664c32");
+    addPiece(layout, "deck", layout.width / 2, 359, { size: 119 });
+    shadow(c, layout.width / 2 + 5, 374, 100, 100);
+    text(c, "DRAW PILE", layout.width / 2, 484, 21, "#664c32");
   }
-  const w = Math.min(128, 1220 / Math.max(1, hand.length) - 4),
-    gap = Math.min(155, w + 8);
-  hand.forEach((card, i) => {
-    const x = 700 + (i - (hand.length - 1) / 2) * gap,
-      chosen = selected.includes(card.id);
-    const y = 626 - (chosen ? 23 : 0);
-    shadow(c, x + 6, y + 12, w * 0.67, w * 0.82);
-    if (chosen)
-      box(c, x - w / 2 - 5, y - w * 0.68 - 6, w + 10, w * 1.36 + 12, 7, "#b18229", "#6c481e", 3);
-    addPiece(layout, "card", x, y, { card, size: w, zone: "hand" });
-    if (match || s.phase === "scout")
-      target(
-        layout,
-        x - w / 2,
-        y - w * 0.68,
-        w,
-        w * 1.36,
-        card.id + "を選択",
-        { pick: card.id },
-        false,
-        25,
-      );
-  });
   footer(
     c,
-    match
-      ? "手札を選び、卓の下の「場に出す」で提出します"
-      : s.phase === "scout"
-        ? "交換する手札を選び、上の未配布札を押します"
-        : "あなたの手札　" + hand.length + " 枚",
+    s.phase === "scout"
+      ? "手前の手札を1枚選び、交換する未配布札を押します"
+      : s.phase === "equip"
+        ? "この試合で使う特殊技能を選んでください"
+        : "あなたの手札　" + p.count + " 枚",
   );
 }
 function drawResults(c, s, layout) {
@@ -343,51 +451,77 @@ function drawResults(c, s, layout) {
       ? s.players.map((_, id) => id).sort((a, b) => score(s, b) - score(s, a))
       : s.receipts.map((r) => r.id);
   results.forEach((id, i) => {
-    const x = 89 + i * 312,
-      v = final ? score(s, id) : s.receipts[i].base + s.receipts[i].bonus;
-    tile(c, x, 285, 281, 350, "#efddb6");
-    plaque(c, x + 140, 310, 234, 59, s.players[id].name, 29, inks[id]);
+    const compact = layout.portrait,
+      x = compact ? 51 + (i % 2) * 346 : 89 + i * 312;
+    const y = compact ? 235 + Math.floor(i / 2) * 246 : 285;
+    const w = compact ? 322 : 281,
+      cx = x + w / 2;
+    const v = final ? score(s, id) : s.receipts[i].base + s.receipts[i].bonus;
+    tile(c, x, y, w, compact ? 231 : 350, "#efddb6");
+    plaque(c, cx, y + 16, w - 42, compact ? 47 : 59, s.players[id].name, 27, inks[id]);
+    const rank = final ? 1 + results.filter((seat) => score(s, seat) > score(s, id)).length : i + 1;
+    text(c, rank + "位", cx, y + (compact ? 95 : 129), compact ? 35 : 45, "#694c29");
+    if (!final)
+      text(
+        c,
+        "賞金 " + s.receipts[i].base + " ＋ 連敗 " + s.receipts[i].bonus,
+        cx,
+        y + (compact ? 136 : 179),
+        21,
+        "#694c29",
+      );
+    addPiece(layout, "coins", compact ? cx - 81 : cx, y + (compact ? 186 : 228), {
+      count: 4 - i,
+      size: compact ? 39 : 62,
+    });
     text(
       c,
-      final
-        ? 1 + results.filter((seat) => score(s, seat) > score(s, id)).length + "位"
-        : i + 1 + "位",
-      x + 140,
-      414,
-      45,
-      "#694c29",
+      (final ? "" : "+") + v + (final ? " VP" : " G"),
+      compact ? cx + 17 : cx,
+      y + (compact ? 185 : 307),
+      compact ? 32 : 39,
+      "#53412b",
     );
-    addPiece(layout, "coins", x + 140, 513, { count: 4 - i, size: 62 });
-    text(c, (final ? "" : "+") + v + (final ? " VP" : " G"), x + 140, 592, 39, "#53412b");
   });
   footer(
     c,
     final
-      ? "配置VP ＋ 現在の同盟VP"
+      ? results
+          .filter((id) => score(s, id) === score(s, results[0]))
+          .map((id) => s.players[id].name)
+          .join("・") + " の優勝"
       : "次回の配置順　" + results.map((id) => s.players[id].name).join(" → "),
   );
 }
-export function centerBoard(s, group, selected) {
-  const layout = { pieces: [], targets: [] };
-  layout.print = surface(boardWidth, boardDepth, (c) => {
+export function centerBoard(s, group, selected, portrait = false, clearing = null) {
+  const layout = { width: portrait ? 780 : boardWidth, portrait, pieces: [], targets: [] };
+  layout.print = surface(layout.width, boardDepth, (c) => {
+    if (s.phase === "match") return drawMatch(c, s, layout, clearing);
     title(c, s);
     if (s.phase === "market") drawMarket(c, s, layout);
     else if (s.phase === "strategy") drawStrategy(c, s, layout, group);
-    else if (["match", "dealt", "scout", "equip"].includes(s.phase))
-      drawHand(c, s, layout, selected, s.phase === "match");
+    else if (["dealt", "scout", "equip"].includes(s.phase)) drawHand(c, s, layout, selected);
     else if (s.phase === "contract") {
       factions.forEach((f, i) => {
-        const x = 75 + i * 252;
-        tile(c, x, 324, 235, 250, "#f2deac");
-        text(c, ["♛", "⚑", "♜", "✦", "◈"][i], x + 117, 386, 47, "#765533");
-        text(c, f, x + 117, 455, 26, "#3e3227");
-        text(c, "影響力 " + s.players[0].influence[i], x + 117, 523, 25, "#725331");
+        const x = portrait ? 26 + (i % 3) * 248 : 75 + i * 252;
+        const y = portrait ? 254 + Math.floor(i / 3) * 204 : 324;
+        tile(c, x, y, 235, portrait ? 187 : 250, "#f2deac");
+        text(c, ["♛", "⚑", "♜", "✦", "◈"][i], x + 117, y + 51, 47, "#765533");
+        text(c, f, x + 117, y + 106, 26, "#3e3227");
+        text(
+          c,
+          "影響力 " + s.players[0].influence[i],
+          x + 117,
+          y + (portrait ? 154 : 199),
+          25,
+          "#725331",
+        );
         target(
           layout,
           x,
-          324,
+          y,
           235,
-          250,
+          portrait ? 187 : 250,
           f,
           { type: "contract", id: i },
           !s.players[0].influence[i],

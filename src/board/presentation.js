@@ -1,0 +1,139 @@
+import { skills, score } from "../economy.js";
+import { ranks, suits } from "../market.js";
+import { tableEffects } from "../match.js";
+
+export const phases = {
+  market: ["I", "カードドラフト", "Card Market"],
+  contract: ["I", "主契約", "Faction Council"],
+  dealt: ["II", "手札配布", "Deal & Reveal"],
+  scout: ["II", "偵察・交換", "Intelligence"],
+  strategy: ["III", "戦略配置", "Strategy Board"],
+  equip: ["III", "特殊技能の装備", "Skill Loadout"],
+  match: ["IV", "大富豪", "Daifugo"],
+  settlement: ["IV", "ラウンド精算", "Match Rewards"],
+  finished: ["IV", "最終結果", "Final Scores"],
+};
+export const effectNames = { ...skills, counter: "♠3返し", revolution: "革命", lock: "縛り" };
+// A clearing play moves to discard immediately. Keep it visible while the stack leaves the table.
+export function clearedTrick(before, after) {
+  if (
+    before?.phase !== "match" ||
+    after.phase !== "match" ||
+    before.round !== after.round ||
+    after.match.top
+  )
+    return null;
+  const m = after.match,
+    previous = before.match;
+  const start = previous.trickStart ?? previous.discard.length;
+  if ((m.trickStart ?? 0) <= start) return null;
+  const pile = m.discard.slice(start);
+  const played = m.discard.slice(previous.discard.length + (previous.top?.cards.length ?? 0));
+  return {
+    pile,
+    top: played.length ? played : (previous.top?.cards ?? []),
+    effects: played.length ? (m.lastEffects ?? []) : [],
+  };
+}
+export const sortedHand = (hand) =>
+  hand
+    .slice()
+    .sort(
+      (a, b) =>
+        (a.rank === "JK" ? 13 : ranks.indexOf(a.rank)) -
+          (b.rank === "JK" ? 13 : ranks.indexOf(b.rank)) ||
+        suits.indexOf(a.suit) - suits.indexOf(b.suit) ||
+        a.id.localeCompare(b.id),
+    );
+export const sameSet = (a, b) => a.length === b.length && a.every((id) => b.includes(id));
+export const hasTurn = (s) => !["settlement", "finished"].includes(s.phase);
+export function turnName(s) {
+  return hasTurn(s) ? s.players[s.active].name + "の手番" : phases[s.phase][1];
+}
+export function seatInfo(s, i) {
+  const p = s.players[i],
+    rank = s.match?.ranking.indexOf(i) ?? -1;
+  const passed =
+    s.phase === "match"
+      ? s.match.passed.includes(i)
+      : ["market", "strategy"].includes(s.phase) && p.passed;
+  let state = "";
+  if (hasTurn(s)) {
+    if (s.active === i) state = "手番";
+    else if (s.phase === "match" && rank >= 0) state = rank + 1 + "位";
+    else if (passed) state = "パス";
+  }
+  return {
+    name: p.name,
+    state,
+    gold: p.gold,
+    vp: score(s, i),
+    workers: p.workers,
+    count: p.count,
+    equipped: p.equipped.map((id) => skills[id]),
+  };
+}
+// Start with the engine's legal actions for the viewer. An incomplete selection can
+// glow if it can still be completed. With an exact legal selection, show its actual effects.
+export function effectHints(s, options, selection) {
+  const result = new Map();
+  if (s.phase !== "match" || s.active !== 0) return result;
+  const hand = new Map(s.players[0].hand.map((c) => [c.id, c]));
+  const plays = options.filter(
+    (a) => a.type === "play" && selection.every((id) => a.ids.includes(id)),
+  );
+  const exact = selection.length && plays.some((a) => a.ids.length === selection.length);
+  for (const a of plays) {
+    if (exact && a.ids.length !== selection.length) continue;
+    const cards = a.ids.map((id) => hand.get(id));
+    let names;
+    if (a.skill) names = a.skill === "7" && !a.gift ? [] : [skills[a.skill]];
+    else {
+      const kind = cards.every((c) => c.rank === cards[0].rank) ? "set" : "run";
+      names = tableEffects(s.match, s.rules, cards, kind).map((id) => effectNames[id]);
+    }
+    for (const id of a.ids) {
+      if (!names.length) continue;
+      const found = result.get(id) ?? [];
+      for (const name of names) if (!found.includes(name)) found.push(name);
+      result.set(id, found);
+    }
+  }
+  return result;
+}
+export function controls(s, options, selected, giftMode) {
+  if (s.phase === "finished")
+    return [
+      { label: "リプレイを保存", command: { ui: "save" } },
+      { label: "最初から遊ぶ", command: { ui: "restart" }, primary: true },
+    ];
+  if (s.active !== 0) return [];
+  const button = (label, command, primary = false) => ({ label, command, primary });
+  if (s.phase !== "match") {
+    const next = {
+      market: ["確保を終える", "pass"],
+      strategy: ["配置を終える", "pass"],
+      scout: ["交換を見送る", "pass"],
+      contract: ["契約しない", "contract"],
+      equip: [selected.length ? "装備を確定" : "装備なしで進む", "equip"],
+    }[s.phase];
+    const action = options.find((a) =>
+      next
+        ? a.type === next[1] &&
+          (a.type !== "equip" || sameSet(a.ids, selected)) &&
+          (a.type !== "contract" || a.id === null)
+        : a.type === "continue",
+    );
+    return action ? [button(next?.[0] ?? action.label, action, true)] : [];
+  }
+  if (giftMode) return [button("戻る", { ui: "cancelGift" })];
+  const plays = options.filter((a) => a.type === "play" && sameSet(a.ids, selected));
+  const normal = plays.find((a) => !a.skill);
+  const skill = plays.find((a) => a.skill && (a.skill !== "7" || a.gift));
+  const list = [];
+  if (selected.length) list.push(button("選択解除", { ui: "clear" }));
+  if (options.some((a) => a.type === "pass")) list.push(button("パス", { type: "pass" }));
+  if (normal) list.push(button("場に出す", normal, !skill));
+  if (skill) list.push(button(skills[skill.skill], skill.gift ? { ui: "gift" } : skill, true));
+  return list;
+}

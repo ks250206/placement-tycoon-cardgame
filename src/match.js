@@ -11,6 +11,7 @@ export function matchStart(s) {
   s.match = {
     top: null,
     last: null,
+    lastEffects: [],
     passed: [],
     lock: null,
     back: false,
@@ -18,9 +19,24 @@ export function matchStart(s) {
     direction: 1,
     ranking: [],
     discard: [],
+    trickStart: 0,
   };
   s.phase = "match";
   s.active = s.order[0];
+}
+// Previous plays already live in discard. Keep only a boundary for the current trick.
+export function trickCards(m) {
+  if (!m?.top) return [];
+  return [...m.discard.slice(m.trickStart ?? m.discard.length), ...m.top.cards];
+}
+export function tableEffects(m, rules, cards, kind) {
+  const effects = [];
+  if (cards[0].id === "♠3" && m.top?.cards[0].rank === "JK") effects.push("counter");
+  if (kind === "set" && cards.length === 4 && rules.includes("revolution"))
+    effects.push("revolution");
+  if (m.top && !m.lock && rules.includes("lock") && signature(m.top.cards) === signature(cards))
+    effects.push("lock");
+  return effects;
 }
 function combinations(group) {
   let sets = [[]];
@@ -69,6 +85,7 @@ function seats(s, from) {
 function clearTable(s) {
   const m = s.match;
   m.discard.push(...m.top.cards);
+  m.trickStart = m.discard.length;
   m.top = null;
   m.lock = null;
   m.back = false;
@@ -97,14 +114,14 @@ export function resolvePlay(s, play, skill, gift) {
     previous = m.top;
   if (!play) m.passed.push(id);
   else {
+    const effects = tableEffects(m, s.rules, play.cards, play.kind);
     if (previous) m.discard.push(...previous.cards);
+    m.lastEffects = skill && (skill !== "7" || gift) ? [skill, ...effects] : effects;
     m.top = play;
     m.last = id;
     p.hand = p.hand.filter((c) => !play.cards.some((x) => x.id === c.id));
-    if (previous && s.rules.includes("lock") && signature(previous.cards) === signature(play.cards))
-      m.lock = signature(play.cards);
-    if (play.kind === "set" && play.cards.length === 4 && s.rules.includes("revolution"))
-      m.revolution = !m.revolution;
+    if (effects.includes("lock")) m.lock = signature(play.cards);
+    if (effects.includes("revolution")) m.revolution = !m.revolution;
     if (skill === "J") m.back = !m.back;
     if (skill === "9") m.direction *= -1;
     if (skill === "7" && gift) {

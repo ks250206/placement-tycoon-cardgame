@@ -1,201 +1,265 @@
-import React, { useEffect, useRef, useState } from "react";
-import { skills } from "./economy.js";
-const stages = ["カード確保", "手札配布", "戦略配置", "大富豪・精算"];
-const stageFor = {
-  market: 0,
-  contract: 0,
-  dealt: 1,
-  scout: 1,
-  strategy: 2,
-  equip: 2,
-  match: 3,
-  settlement: 3,
-  finished: 3,
-};
-export default function BoardTable({ game, options, label, choose, fast, toggleFast }) {
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { controls, effectHints, phases, turnName, sameSet } from "./board/presentation.js";
+
+const empty = [];
+export default function BoardTable({
+  game,
+  options,
+  choose,
+  fast,
+  toggleFast,
+  save,
+  restart,
+  onPause,
+  onReady,
+}) {
   const host = useRef(null),
     renderer = useRef(null),
-    scroll = useRef(null);
+    drag = useRef(null),
+    dragged = useRef(false);
   const [status, setStatus] = useState("loading"),
     [targets, setTargets] = useState([]),
-    [flat, setFlat] = useState(false),
+    [reading, setReading] = useState(""),
+    [attempt, setAttempt] = useState(0);
+  const [flat, setFlat] = useState(false),
     [zoom, setZoom] = useState(false),
     [group, setGroup] = useState(0);
-  const [selection, setSelection] = useState({ game: null, ids: [] });
-  const selected = selection.game === game ? selection.ids : empty;
-  const phase = game.phase,
-    stage = stageFor[phase];
-  const legal = options.filter(
-    (a) =>
-      a.type === "play" &&
-      a.ids.length === selected.length &&
-      a.ids.every((id) => selected.includes(id)),
+  const [page, setPage] = useState(null),
+    [index, setIndex] = useState(0);
+  const [selection, setSelection] = useState(null),
+    [giftState, setGiftState] = useState(null),
+    [inspected, setInspected] = useState(null);
+  const selected = selection?.game === game ? selection.ids : empty,
+    gift = giftState === game;
+  const model = useMemo(
+    () => ({
+      flat,
+      zoom,
+      group,
+      page,
+      index,
+      fast,
+      selected,
+      gift,
+      inspected,
+      options,
+      buttons: controls(game, options, selected, gift),
+      effects: effectHints(game, options, selected),
+      gifts: gift ? options.filter((a) => a.gift && sameSet(a.ids, selected)) : empty,
+    }),
+    [game, options, flat, zoom, group, page, index, fast, selected, gift, inspected],
   );
   useEffect(() => {
-    let active = true;
+    let live = true;
     import("./tableau.js")
       .then(({ mountTableau }) => {
-        if (active) {
-          renderer.current = mountTableau(host.current, setTargets);
-          setStatus("ready");
-        }
+        if (!live) return;
+        renderer.current = mountTableau(host.current, (hits, description) => {
+          setTargets(hits);
+          setReading(description);
+        });
+        setStatus("ready");
+        onReady(true);
       })
-      .catch((error) => {
-        if (active) {
-          console.warn("3D盤面の初期化に失敗しました", error);
+      .catch((e) => {
+        if (live) {
+          console.warn("3D盤面を起動できません", e);
           setStatus("fallback");
+          onReady(false);
         }
       });
     return () => {
-      active = false;
+      live = false;
       renderer.current?.destroy();
       renderer.current = null;
     };
-  }, []);
-  useEffect(() => {
+  }, [onReady, attempt]);
+  useLayoutEffect(() => {
     if (status !== "ready") return;
     try {
-      renderer.current.update(game, group, selected, flat);
-    } catch (error) {
-      console.warn("3D盤面の描画に失敗しました", error);
+      renderer.current.update(game, model);
+    } catch (e) {
+      console.error("3D盤面を描画できません", e);
+      renderer.current.destroy();
+      renderer.current = null;
       setStatus("fallback");
+      onReady(false);
     }
-  }, [game, group, selected, flat, status]);
-  useEffect(() => {
-    const node = scroll.current;
-    if (node) node.scrollLeft = (node.scrollWidth - node.clientWidth) / 2;
-  }, [zoom, status]);
-  function handle(cmd) {
-    if ("group" in cmd) setGroup(cmd.group);
-    else if (cmd.pick)
-      setSelection({
-        game,
-        ids: selected.includes(cmd.pick)
-          ? selected.filter((id) => id !== cmd.pick)
-          : phase === "scout"
-            ? [cmd.pick]
-            : [...selected, cmd.pick],
-      });
-    else choose(cmd);
+  }, [game, model, status, onReady]);
+  function open(value) {
+    setPage(value);
+    setIndex(0);
+    onPause(Boolean(value));
   }
-  const fallback = status === "fallback";
-  const equipment =
-    phase === "equip"
-      ? options.find(
-          (a) => a.ids.length === selected.length && a.ids.every((id) => selected.includes(id)),
-        )
-      : null;
-  const next =
-    phase === "market"
-      ? { type: "pass", label: "確保を終えて配布へ" }
-      : phase === "strategy"
-        ? { type: "pass", label: "戦略配置を終える" }
-        : equipment
-          ? { ...equipment, label: selected.length ? "装備を確定" : "装備なしで進む" }
-          : phase === "scout"
-            ? { type: "pass", label: "交換を見送る" }
-            : phase === "contract"
-              ? { type: "contract", id: null, label: "契約しない" }
-              : options.find((a) => a.type === "continue");
+  useEffect(() => {
+    if (!page) return;
+    const key = (e) => {
+      if (e.key === "Escape") {
+        setPage(null);
+        setIndex(0);
+        onPause(false);
+      }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [page, onPause]);
+  function activate(cmd) {
+    if (!cmd || dragged.current) return;
+    if ("group" in cmd) {
+      setGroup(cmd.group);
+      return;
+    }
+    if (cmd.pick) {
+      const ids = selected.includes(cmd.pick)
+        ? selected.filter((id) => id !== cmd.pick)
+        : game.phase === "scout"
+          ? [cmd.pick]
+          : [...selected, cmd.pick];
+      setSelection({ game, ids });
+      return;
+    }
+    switch (cmd.ui) {
+      case "menu":
+        open(cmd.page);
+        break;
+      case "index":
+        setIndex(cmd.index);
+        break;
+      case "close":
+        open(null);
+        break;
+      case "fast":
+        toggleFast();
+        break;
+      case "flat":
+        setFlat(!flat);
+        open(null);
+        break;
+      case "zoom":
+        setZoom(!zoom);
+        open(null);
+        break;
+      case "clear":
+        setSelection(null);
+        break;
+      case "gift":
+        setGiftState(game);
+        break;
+      case "cancelGift":
+        setGiftState(null);
+        break;
+      case "inspect":
+        setInspected(inspected === cmd.id ? null : cmd.id);
+        break;
+      case "save":
+        save();
+        break;
+      case "restart":
+        open(null);
+        setSelection(null);
+        setInspected(null);
+        setGroup(0);
+        restart();
+        break;
+      default:
+        setInspected(null);
+        choose(cmd);
+    }
+  }
+  function pointerDown(e) {
+    dragged.current = false;
+    if (!zoom || page || e.target.closest("button[data-front]")) return;
+    drag.current = {
+      x: e.clientX,
+      y: e.clientY,
+      originX: e.clientX,
+      originY: e.clientY,
+      id: e.pointerId,
+    };
+  }
+  function pointerMove(e) {
+    const d = drag.current;
+    if (!d || d.id !== e.pointerId) return;
+    if (!dragged.current && Math.hypot(e.clientX - d.originX, e.clientY - d.originY) < 6) return;
+    dragged.current = true;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    renderer.current?.pan(e.clientX - d.x, e.clientY - d.y);
+    d.x = e.clientX;
+    d.y = e.clientY;
+  }
   return (
-    <section className="game-table" data-turn={game.active} aria-label="ゲーム卓">
-      <div className="phase-banner">
-        <div>
-          <small>
-            ROUND {String(game.round).padStart(2, "0")} / {game.rounds}
-          </small>
-          <h1>{label}</h1>
-        </div>
-        <ol aria-label="ラウンドの進行">
-          {stages.map((name, i) => (
-            <li key={name} aria-current={i === stage ? "step" : undefined}>
-              <span>{["Ⅰ", "Ⅱ", "Ⅲ", "Ⅳ"][i]}</span>
-              {name}
-            </li>
-          ))}
-        </ol>
-      </div>
-      <div className={"table-scroll " + (zoom ? "zoomed" : "")} ref={scroll} hidden={fallback}>
-        <div className="table-stage">
-          <div className="table-canvas" ref={host} />
-          <div className="table-targets">
-            {targets.map((t) => (
-              <button
-                key={t.label}
-                className="table-target"
-                style={t.style}
-                disabled={t.disabled || game.active !== 0}
-                aria-label={t.label}
-                title={t.label}
-                onClick={() => handle(t.command)}
-              />
-            ))}
-          </div>
-          {status === "loading" && <span className="board-loading">ゲーム卓を準備中…</span>}
-        </div>
-      </div>
-      {fallback && (
-        <p className="fallback-notice">
-          立体表示を利用できないため、下の操作パネルで進めてください。
-        </p>
-      )}
-      <div className="table-toolbar">
-        <div className="bankroll">
-          <span className="seat-chip">P1</span>
-          <strong>あなた</strong>
-          <span>
-            所持金 <b>{game.players[0].gold} G</b>
-          </span>
-          <span>
-            ワーカー <b>{game.players[0].workers} 人</b>
-          </span>
-        </div>
-        {!fallback && (
-          <div className="view-tools">
-            <button aria-pressed={fast} onClick={toggleFast}>
-              CPU早送り {fast ? "ON" : "OFF"}
-            </button>
-            <button aria-pressed={flat} onClick={() => setFlat(!flat)}>
-              {flat ? "斜め視点へ" : "真上から見る"}
-            </button>
-            <button aria-pressed={zoom} onClick={() => setZoom(!zoom)}>
-              {zoom ? "全景に戻す" : "盤面を拡大"}
-            </button>
-          </div>
-        )}
-        {game.active !== 0 && (
-          <span className="turn-notice" role="status">
-            {game.players[game.active].name} の手番
-          </span>
-        )}
-        {next && game.active === 0 && (
-          <button className="table-primary" onClick={() => choose(next)}>
-            {next.label}　→
-          </button>
-        )}
-      </div>
-      {phase === "match" && game.active === 0 && (
-        <div className="move-controls">
-          <span>{selected.length ? selected.join("　") : "手札のカードを選択"}</span>
-          {legal.map((a) => (
+    <main
+      className="game"
+      aria-label="Placement Tycoon ゲーム卓"
+      data-phase={game.phase}
+      data-turn={game.active}
+      onPointerDownCapture={pointerDown}
+      onPointerMoveCapture={pointerMove}
+      onPointerUpCapture={() => {
+        drag.current = null;
+      }}
+      onPointerCancel={() => {
+        drag.current = null;
+      }}
+    >
+      <div className="surface" ref={host} />
+      {status === "ready" && (
+        <div
+          className="inputs"
+          role={page ? "dialog" : "group"}
+          aria-modal={page ? true : undefined}
+          aria-describedby={page ? "folio-copy" : undefined}
+          aria-label={page ? "卓メニュー" : "ゲーム操作"}
+        >
+          {targets.map((t) => (
             <button
-              className="table-primary"
-              key={a.gift ?? a.skill ?? "play"}
-              onClick={() => choose(a)}
-            >
-              {a.skill ? skills[a.skill] + (a.gift ? "・" + a.gift + "を渡す" : "") : "場に出す"}
-            </button>
+              key={t.card ?? t.label}
+              className="hit"
+              style={t.style}
+              data-front={t.board ? undefined : ""}
+              disabled={t.disabled}
+              aria-label={t.label}
+              aria-pressed={t.pressed}
+              onClick={() => activate(t.command)}
+              onKeyDown={() => {
+                dragged.current = false;
+              }}
+              onFocus={(e) => {
+                if (e.target.matches(":focus-visible")) renderer.current?.focus(t.label, true);
+              }}
+              onBlur={() => renderer.current?.focus(null)}
+              onPointerEnter={(e) => {
+                if (e.pointerType === "mouse") renderer.current?.focus(t.label);
+              }}
+              onPointerLeave={(e) => {
+                if (e.pointerType === "mouse") renderer.current?.focus(null);
+              }}
+            />
           ))}
-          {selected.length > 0 && !legal.length && <small>この組み合わせでは出せません</small>}
-          {selected.length > 0 && (
-            <button onClick={() => setSelection({ game, ids: [] })}>選択解除</button>
-          )}
-          {options.some((a) => a.type === "pass") && (
-            <button onClick={() => choose({ type: "pass" })}>パス</button>
-          )}
         </div>
       )}
-    </section>
+      <span className="sr" role="status" aria-live="polite">
+        ラウンド{game.round}、{phases[game.phase][1]}、{turnName(game)}
+        {game.phase === "match" &&
+          "、場札 " + (game.match.top?.cards.map((c) => c.id).join("、") || "なし")}
+      </span>
+      <span className="sr" id="folio-copy">
+        {reading}
+      </span>
+      {status === "loading" && <div className="notice">3Dのゲーム卓を準備中…</div>}
+      {status === "fallback" && (
+        <section className="fallback" role="alert">
+          <p>3Dのゲーム卓を開けませんでした。WebGL対応ブラウザで開くか、再度お試しください。</p>
+          <button
+            onClick={() => {
+              setStatus("loading");
+              setAttempt((n) => n + 1);
+            }}
+          >
+            3D表示を再試行
+          </button>
+        </section>
+      )}
+    </main>
   );
 }
-const empty = [];

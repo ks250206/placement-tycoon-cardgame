@@ -118,20 +118,65 @@ export function shadow(c, x, y, rx, ry) {
   c.fillRect(-1, -1, 2, 2);
   c.restore();
 }
-export function cardFace(card) {
-  return surface(160, 218, (c, w, h) => {
-    paper(c, w, h);
-    box(c, 5, 5, w - 10, h - 10, 7, "#fff7e1", "#9b7d54");
-    box(c, 10, 10, w - 20, h - 20, 5, null, "#c3a675", 1);
-    const ink = ["♥", "♦"].includes(card.suit) ? "#983f39" : "#243135";
-    text(c, card.rank, 26, 29, 26, ink);
-    text(c, card.suit, 26, 53, 20, ink);
-    text(c, card.rank, w / 2, h * 0.43, 65, ink);
-    text(c, card.suit, w / 2, h * 0.7, 58, ink);
+export function cardFace(card, effect = "") {
+  return surface(216, 300, (c, w, h) => {
+    const isRed = card.suit === "♥" || card.suit === "♦";
+    const ink = isRed ? "#923d38" : "#243c42";
+    const trim = effect ? "#c18b24" : "#b8a67d";
+    const g = c.createLinearGradient(0, 0, w, h);
+    g.addColorStop(0, effect ? "#fff2b5" : "#fff9e8");
+    g.addColorStop(0.5, "#fffaf0");
+    g.addColorStop(1, effect ? "#edca70" : "#e2d4b5");
+    box(c, 0, 0, w, h, 10, g, effect ? "#ffd569" : "#826d50", 4);
+    box(c, 6, 6, w - 12, h - 12, 7, null, trim, effect ? 4 : 1.8);
+    const suit = card.suit,
+      joker = card.rank === "JK";
+    function corner() {
+      text(c, card.rank, 29, 33, joker ? 33 : 41, ink);
+      text(c, suit, 29, 67, 28, ink);
+    }
+    corner();
+    c.save();
     c.translate(w, h);
     c.rotate(Math.PI);
-    text(c, card.rank, 26, 29, 26, ink);
-    text(c, card.suit, 26, 53, 20, ink);
+    corner();
+    c.restore();
+    c.save();
+    c.translate(w / 2, h / 2);
+    for (const side of [-1, 1]) {
+      c.save();
+      c.scale(side, 1);
+      c.strokeStyle = trim;
+      c.lineWidth = 1.8;
+      c.beginPath();
+      c.moveTo(5, 75);
+      c.bezierCurveTo(57, 51, 69, 3, 48, -49);
+      c.stroke();
+      for (let i = 0; i < 7; i++) {
+        const y = 48 - i * 13,
+          x = 59 - (y - 4) ** 2 / 160;
+        c.save();
+        c.translate(x, y);
+        c.rotate(-0.5 + i * 0.12);
+        c.beginPath();
+        c.moveTo(0, 0);
+        c.quadraticCurveTo(1, -11, 8, -17);
+        c.quadraticCurveTo(11, -5, 0, 0);
+        c.fillStyle = trim;
+        c.fill();
+        c.restore();
+      }
+      c.restore();
+    }
+    text(c, ["J", "Q", "K"].includes(card.rank) ? "♛" : "✦", 0, -61, 25, trim);
+    text(c, suit, 0, -2, 77, ink);
+    text(c, joker ? card.id.slice(5) : card.rank, 0, 49, 24, ink);
+    c.restore();
+    if (effect) {
+      box(c, w / 2 - 65, h - 57, 130, 28, 10, "#78551e", "#e6bc5b", 1.6);
+      text(c, "✦ " + effect, w / 2, h - 42, 17, "#fff2c6");
+      text(c, "✦", 26, 96, 21, "#a67921");
+    }
   });
 }
 export function back() {

@@ -1,0 +1,365 @@
+import { BaseTexture, BLEND_MODES } from "pixi.js";
+import {
+  Camera,
+  Container3D,
+  Mesh3D,
+  StandardMaterial,
+  StandardMaterialTexture,
+} from "pixi3d/pixi7";
+import { surface, cardFace, box } from "./print.js";
+import { header, footer, modal, phaseBanner, hudLayout } from "./hud.js";
+import { sortedHand } from "./presentation.js";
+
+function destroyChildren(parent) {
+  for (const item of parent.removeChildren()) item.destroy({ children: true });
+}
+function glitter() {
+  return surface(64, 64, (c) => {
+    const g = c.createRadialGradient(32, 32, 1, 32, 32, 31);
+    g.addColorStop(0, "#fffbe6");
+    g.addColorStop(0.2, "#ffe597");
+    g.addColorStop(0.5, "#e7ba571c");
+    g.addColorStop(1, "#dfad4500");
+    c.fillStyle = g;
+    c.fillRect(0, 0, 64, 64);
+    c.beginPath();
+    c.moveTo(32, 1);
+    c.quadraticCurveTo(33, 28, 41, 29);
+    c.lineTo(61, 32);
+    c.quadraticCurveTo(34, 34, 34, 41);
+    c.lineTo(32, 63);
+    c.quadraticCurveTo(29, 35, 24, 34);
+    c.lineTo(1, 32);
+    c.quadraticCurveTo(29, 30, 30, 23);
+    c.closePath();
+    c.fillStyle = "#fff2ae";
+    c.fill();
+  });
+}
+function rounded(c, w, h, fill, stroke) {
+  box(c, 1, 1, w - 2, h - 2, 9, fill, stroke, 3);
+}
+export function foreground(app, root) {
+  const camera = new Camera(app.renderer);
+  camera.orthographic = true;
+  camera.near = 1;
+  camera.far = 4500;
+  camera.position.set(0, 0, 1000);
+  camera.transform.updateTransform();
+  const fixed = new Container3D(),
+    hand = new Container3D(),
+    popup = new Container3D(),
+    announcement = new Container3D(),
+    focus = new Container3D();
+  [fixed, hand, popup, announcement, focus].forEach((c) => root.addChild(c));
+  const cache = new Map();
+  const proto = Mesh3D.createQuad(),
+    quad = proto.geometry;
+  proto.material.destroy();
+  proto.destroy();
+  // The card edge material is shared by cubes and quads. Pixi3D caches its shader per material.
+  quad.tangents = { buffer: new Float32Array([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1]) };
+  const block = Mesh3D.createCube(),
+    cube = block.geometry;
+  block.material.destroy();
+  block.destroy();
+  function ink(key, make, revision, blend = false) {
+    let entry = cache.get(key);
+    if (!entry) {
+      const mat = new StandardMaterial();
+      mat.unlit = true;
+      mat.doubleSided = true;
+      mat.camera = camera;
+      mat.alphaMode = blend ? "blend" : "mask";
+      mat.alphaCutoff = 0.09;
+      const base = BaseTexture.from(make());
+      mat.baseColorTexture = new StandardMaterialTexture(base);
+      entry = { mat, base, revision };
+      cache.set(key, entry);
+    } else if (entry.revision !== revision) {
+      const image = make(),
+        base = entry.base,
+        canvas = base.resource.source;
+      if (canvas.width !== image.width || canvas.height !== image.height) {
+        canvas.width = image.width;
+        canvas.height = image.height;
+        base.resource.resize(image.width, image.height);
+      }
+      const c = canvas.getContext("2d");
+      c.clearRect(0, 0, canvas.width, canvas.height);
+      c.drawImage(image, 0, 0);
+      base.update();
+      entry.revision = revision;
+    }
+    return entry.mat;
+  }
+  function plane(parent, material, x, y, z, w, h) {
+    const mesh = new Mesh3D(quad, material);
+    mesh.position.set(x, y, z);
+    mesh.scale.set(w / 2, h / 2, 1);
+    parent.addChild(mesh);
+    return mesh;
+  }
+  let m,
+    s,
+    ui,
+    cards = [],
+    stars = [],
+    activeBanner,
+    bannerKey,
+    bannerTime = -Infinity;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  function stamp(parent, key, x, y, z, w, h, draw) {
+    const d = Math.min(app.renderer.resolution, 2, 3072 / w, 3072 / h);
+    const mat = ink(
+      key,
+      () =>
+        surface(w * d, h * d, (c) => {
+          c.scale(d, d);
+          draw(c);
+        }),
+      {},
+    );
+    return plane(parent, mat, x + w / 2 - m.w / 2, m.h / 2 - y - h / 2, z, w, h);
+  }
+  function inspectionLift() {
+    return m.short ? 11 : Math.min(23, m.handH * 0.15);
+  }
+  function makeHands(hits) {
+    cards = [];
+    stars = [];
+    if (!m.handH) return;
+    const ordered = sortedHand(s.players[0].hand),
+      n = ordered.length;
+    const width = m.cardW,
+      height = m.handH,
+      radius = Math.max(width * 7.5, m.w * 0.99);
+    const span = Math.max(
+      0,
+      Math.min((n - 1) * width * 0.58, m.w - width * 1.38 - 2 * m.pad, m.w * 0.77),
+    );
+    const angle = Math.asin(span / (2 * radius)),
+      sag = radius * (1 - Math.cos(angle));
+    const baseline = m.h - m.footH - height * 0.49 - Math.min(16, sag * 0.3);
+    ordered.forEach((card, i) => {
+      const theta = n > 1 ? ((i / (n - 1)) * 2 - 1) * angle : 0;
+      const x = m.w / 2 + Math.sin(theta) * radius,
+        y = baseline + radius * (1 - Math.cos(theta));
+      const selected = ui.selected.includes(card.id),
+        effects = ui.gift ? [] : (ui.effects.get(card.id) ?? []);
+      const group = new Container3D();
+      hand.addChild(group);
+      const tilt = 5,
+        rot = (-theta * 180) / Math.PI;
+      group.rotationQuaternion.setEulerAngles(tilt, 0, rot);
+      const edged = selected || effects.length;
+      const rim = ink("rim-" + (selected ? "jade" : edged ? "gold" : "plain"), () =>
+        surface(216, 300, (c, w, h) =>
+          rounded(c, w, h, selected ? "#b6f5d0" : edged ? "#ffce5b" : "#9e8054"),
+        ),
+      );
+      const edge = new Mesh3D(cube, rim);
+      edge.scale.set(width * 0.493, height * 0.491, 1.6);
+      group.addChild(edge);
+      plane(group, rim, 0, 0, 1.8, width + (edged ? 6 : 1), height + (edged ? 6 : 1));
+      const personal = effects.find((v) => v !== "縛り" && v !== "革命") ?? effects[0] ?? "";
+      const face = ink("hand-" + card.id + "-" + personal, () => cardFace(card, personal));
+      plane(group, face, 0, 0, 2.3, width, height);
+      const lift = selected ? (m.short ? 12 : 20) : 0;
+      const pos = { group, x, y, baseZ: 10 + i * 3, lift, id: card.id };
+      cards.push(pos);
+      group.position.set(x - m.w / 2, m.h / 2 - y + lift, pos.baseZ);
+      if (effects.length) {
+        const halo = ink(
+          "card-aura",
+          () =>
+            surface(248, 332, (c, w, h) => {
+              c.shadowBlur = 12;
+              c.shadowColor = "#ffca46";
+              c.lineWidth = 6;
+              box(c, 15, 15, w - 30, h - 30, 11, null, "#f9c551", 6);
+            }),
+          undefined,
+          true,
+        );
+        halo.blendMode = BLEND_MODES.ADD;
+        halo.depthMask = false;
+        plane(group, halo, 0, 0, -1, width * 1.16, height * 1.12);
+        const spark = ink("spark", glitter, undefined, true);
+        spark.blendMode = BLEND_MODES.ADD;
+        spark.depthMask = false;
+        for (let k = 0; k < 3; k++) {
+          const node = plane(group, spark, 0, 0, 3.1, 12, 12);
+          stars.push({ node, k, i, width, height });
+        }
+      }
+      const canPick = s.active === 0 && ["scout", "match"].includes(s.phase);
+      const gift = ui.gift && ui.gifts.find((a) => a.gift === card.id);
+      const command = ui.gift ? gift : canPick ? { pick: card.id } : { ui: "inspect", id: card.id };
+      const label =
+        card.id +
+        (ui.gift ? "を渡す" : canPick ? "を選択" : "を確認") +
+        (effects.length ? "、発動可能 " + effects.join("・") : "");
+      const cs = Math.cos(theta),
+        sn = Math.sin(theta),
+        cy = y - lift;
+      const corners = [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+      ].map(([a, b]) => {
+        const dx = (a * width) / 2,
+          dy = ((b * height) / 2) * Math.cos((tilt * Math.PI) / 180);
+        return { x: x + dx * cs - dy * sn, y: cy + dx * sn + dy * cs };
+      });
+      // Retain the resting footprint as the inspected card rises under the pointer.
+      const raisedCorners = corners.map((p, index) =>
+        index < 2
+          ? {
+              x: x + (p.x - x) * 1.055,
+              y: cy + (p.y - cy) * 1.055 - inspectionLift(),
+            }
+          : p,
+      );
+      hits.push({
+        corners,
+        raisedCorners,
+        label,
+        command,
+        disabled: !command,
+        card: card.id,
+        pressed: canPick ? selected : undefined,
+      });
+    });
+  }
+  function update(state, model) {
+    s = state;
+    ui = model;
+    const { width: w, height: h } = app.screen;
+    m = hudLayout(w, h, s, ui);
+    camera.aspect = w / h;
+    camera.orthographicSize = h / 2;
+    destroyChildren(fixed);
+    destroyChildren(hand);
+    destroyChildren(popup);
+    destroyChildren(announcement);
+    destroyChildren(focus);
+    const hits = [];
+    let reading = "";
+    stamp(fixed, "header", 0, 0, 205, w, m.headerH, (c) => header(c, m, s, hits));
+    makeHands(hits);
+    stamp(fixed, "footer", 0, h - m.footH, 207, w, m.footH, (c) => footer(c, m, s, ui, hits));
+    if (ui.page) {
+      // A screen-sized mesh occludes the game and captures input while the folio is open.
+      plane(
+        popup,
+        ink(
+          "veil",
+          () =>
+            surface(2, 2, (c) => {
+              c.fillStyle = "rgba(7,18,18,.74)";
+              c.fillRect(0, 0, 2, 2);
+            }),
+          undefined,
+          true,
+        ),
+        0,
+        0,
+        320,
+        w,
+        h,
+      );
+      hits.length = 0;
+      const mw = Math.min(w - 14, 650),
+        mh = Math.min(h - 14, ui.page === "menu" ? (m.short ? 201 : 267) : 428);
+      const rect = { x: (w - mw) / 2, y: (h - mh) / 2, w: mw, h: mh };
+      stamp(popup, "menu", rect.x, rect.y, 400, mw, mh, (c) => {
+        reading = modal(c, m, s, ui, hits, rect);
+      });
+    }
+    const key = s.round + "/" + s.phase;
+    if (key !== bannerKey) {
+      bannerTime = performance.now();
+      bannerKey = key;
+    }
+    const bw = Math.min(w * 0.86, 557),
+      bh = Math.min(m.short ? 82 : 114, bw * 0.26);
+    activeBanner = stamp(announcement, "phase", (w - bw) / 2, (h - bh) / 2, 490, bw, bh, (c) =>
+      phaseBanner(c, bw, bh, s),
+    );
+    tick(performance.now());
+    return { hits, metrics: m, reading };
+  }
+  function noteFocus(hit, keyboard = false) {
+    destroyChildren(focus);
+    const id = hit?.card ?? null;
+    if (hit && !id) {
+      const x = hit.x,
+        y = hit.y,
+        w = hit.w,
+        h = hit.h;
+      if (h > 2 && w > 2)
+        stamp(focus, "focus", x, y, 452, w, h, (c) =>
+          box(c, 2, 2, w - 4, h - 4, 4, null, keyboard ? "#fff1a5" : "#efd58d", keyboard ? 3 : 2),
+        );
+    }
+
+    for (const p of cards) {
+      const on = p.id === id || (ui.inspected === p.id && !id);
+      const lift = p.lift + (on ? inspectionLift() : 0);
+      p.group.position.set(p.x - m.w / 2, m.h / 2 - p.y + lift, on ? 103 : p.baseZ);
+      p.group.scale.set(on ? 1.055 : 1);
+    }
+  }
+  function tick(now) {
+    if (!m || !activeBanner) return false;
+    const age = now - bannerTime,
+      duration = reduced.matches ? 1150 : 1490;
+    const showing = !ui.page && age >= 0 && age < duration;
+    activeBanner.visible = showing;
+    if (showing) {
+      const speed = reduced.matches
+        ? 1
+        : Math.min(1, Math.max(0.02, age / 150), Math.max(0.02, (duration - age) / 200));
+      activeBanner.scale.y =
+        (Math.min(m.short ? 82 : 114, Math.min(m.w * 0.86, 557) * 0.26) / 2) * speed;
+    }
+    const dynamic = stars.length > 0 && !ui.page && !reduced.matches;
+    if (dynamic || reduced.matches) {
+      for (const a of stars) {
+        const t = (reduced.matches ? 0.36 : now / 1150) + a.i * 0.21 + a.k * 0.31;
+        const p = ((t % 1) + 1) % 1,
+          strength = 0.32 + 0.68 * Math.sin(Math.PI * p) ** 2;
+        const size = (a.width * 0.2 + 10) * strength;
+        // Keep two glints above the cards, where the next card in the fan cannot cover them.
+        const x = a.k === 1 ? (-0.27 + 0.67 * p) * a.width : -a.width * 0.45;
+        const y =
+          a.k === 0
+            ? a.height * 0.51 + 3 * strength
+            : a.k === 1
+              ? a.height * 0.505
+              : (0.43 - 0.65 * p) * a.height;
+        a.node.position.set(x, y, 3.2);
+        a.node.scale.set(size / 2, size / 2, 1);
+      }
+    }
+    return showing || dynamic;
+  }
+  return {
+    update,
+    tick,
+    noteFocus,
+    reduced,
+    destroy() {
+      for (const p of [fixed, hand, popup, announcement, focus]) p.destroy({ children: true });
+      for (const { mat } of cache.values()) {
+        mat.baseColorTexture.destroy(true);
+        mat.destroy();
+      }
+      quad.destroy();
+      cube.destroy();
+      camera.destroy();
+    },
+  };
+}

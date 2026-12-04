@@ -1,8 +1,11 @@
-import { effectNames } from "./presentation.js";
-import { trickCards } from "../match.js";
-import { ranks } from "../market.js";
-import { marketOffers, strategyOffers, score, factions, skills, slots, level } from "../economy.js";
-import { surface, paper, box, plaque, text, shadow, frame, inks, seedRandom } from "./print.js";
+import type { PlayerView } from "../model.ts";
+import type { StrategyOffer } from "../economy.ts";
+import type { Command, ClearingTrick, Layout, Piece } from "./types.ts";
+import { effectNames } from "./presentation.ts";
+import { matchOf, trickCards } from "../match.ts";
+import { ranks } from "../market.ts";
+import { marketOffers, strategyOffers, score, factions, skills, slots, level } from "../economy.ts";
+import { surface, paper, box, plaque, text, shadow, frame, inks, seedRandom } from "./print.ts";
 export const groups = ["経済・勝利点", "共有ルール・スキル", "派閥・外交"];
 const titles = {
   market: ["Card Market", "配布前のカード確保"],
@@ -17,15 +20,15 @@ const titles = {
 };
 const boardWidth = 1400,
   boardDepth = 850;
-export const seats = [
+export const seats: [number, number][] = [
   [-900, -227],
   [900, -227],
   [-900, 220],
   [900, 220],
 ];
-export const matSize = [336, 376];
+export const matSize = [336, 376] as const;
 
-function ribbon(c, label, y) {
+function ribbon(c: CanvasRenderingContext2D, label: string, y: number) {
   const center = c.canvas.width / 2;
   c.strokeStyle = "#ae8954";
   c.lineWidth = 1.5;
@@ -38,21 +41,28 @@ function ribbon(c, label, y) {
   }
   plaque(c, center, y - 22, 390, 44, label, 23);
 }
-const parchment = new Map();
-function title(c, s) {
+const parchment = new Map<number, HTMLCanvasElement>();
+function title(c: CanvasRenderingContext2D, s: PlayerView) {
   const w = c.canvas.width;
   if (!parchment.has(w)) parchment.set(w, surface(w, boardDepth, paper));
-  c.drawImage(parchment.get(w), 0, 0);
+  c.drawImage(parchment.get(w)!, 0, 0);
   text(c, "✦", w / 2, 43, 22, "#997539");
   text(c, titles[s.phase][0], w / 2, 105, w < 1000 ? 56 : 67, "#302c26");
   ribbon(c, titles[s.phase][1], 185);
 }
-function tile(c, x, y, w, h, fill) {
+function tile(
+  c: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  fill: string,
+) {
   box(c, x + 2, y + 6, w, h, 8, "#8a6946");
   box(c, x, y, w, h, 8, fill, "#aa8756", 2);
   box(c, x + 4, y + 4, w - 8, h - 8, 5, null, "#fcf4d8", 1.5);
 }
-function footer(c, line) {
+function footer(c: CanvasRenderingContext2D, line: string) {
   c.strokeStyle = "#af8d5c";
   c.beginPath();
   c.moveTo(34, 750);
@@ -67,10 +77,20 @@ function footer(c, line) {
     "#4b392a",
   );
 }
-function addPiece(layout, type, x, y, details = {}) {
-  layout.pieces.push({ type, x: x - layout.width / 2, z: y - boardDepth / 2, ...details });
+function addPiece(layout: Layout, x: number, y: number, piece: Piece) {
+  layout.pieces.push({ x: x - layout.width / 2, z: y - boardDepth / 2, ...piece });
 }
-function target(layout, x, y, w, h, label, command, disabled = false, height = 21) {
+function target(
+  layout: Layout,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  label: string,
+  command: Command,
+  disabled = false,
+  height = 21,
+) {
   layout.targets.push({
     x: x - layout.width / 2,
     z: y - boardDepth / 2,
@@ -82,7 +102,7 @@ function target(layout, x, y, w, h, label, command, disabled = false, height = 2
     height,
   });
 }
-function drawMarket(c, s, layout) {
+function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) {
   const order = ranks,
     rows = ["♠", "♥", "♦", "♣"];
   const grid = marketOffers(s),
@@ -108,12 +128,13 @@ function drawMarket(c, s, layout) {
     text(c, suit, layout.portrait ? 30 : 74, y + ch / 2, layout.portrait ? 30 : 42, ink);
     order.forEach((r, col) => {
       const x = left + col * cw,
-        o = grid.find((o) => o.id === suit + r),
+        o = grid.find((o) => o.id === suit + r)!,
         owner = s.players.findIndex((p) => p.name === o.owner);
       tile(c, x, y, cw - 6, ch, owner >= 0 ? "#d1b680" : o.enabled ? "#f5e4bc" : "#d7c9ab");
       if (owner >= 0) {
         shadow(c, x + cw / 2, y + 49, cw * 0.42, 23);
-        addPiece(layout, "worker", x + (cw - 6) / 2, y + 55, {
+        addPiece(layout, x + (cw - 6) / 2, y + 55, {
+          type: "worker",
           seat: owner,
           size: layout.portrait ? 43 : 70,
         });
@@ -145,7 +166,12 @@ function drawMarket(c, s, layout) {
       : "確保するカードのマスを選んでください",
   );
 }
-function factionTracks(c, s, layout, offers) {
+function factionTracks(
+  c: CanvasRenderingContext2D,
+  s: PlayerView,
+  layout: Layout,
+  offers: StrategyOffer[],
+) {
   const colors = ["#314760", "#803e3c", "#345b46", "#5f4267", "#3f6263"];
   text(c, "影響力", 485, 319, 22, "#664f31");
   ["支援", "外交", "2 VP", "3 VP"].forEach((heading, i) =>
@@ -160,7 +186,8 @@ function factionTracks(c, s, layout, offers) {
       text(c, n === 5 ? "5+" : n, x + 30, y + 16, 18, "#775e3c");
       const seats = s.players.flatMap((p, i) => (Math.min(5, p.influence[f]) === n ? [i] : []));
       seats.forEach((seat, i) =>
-        addPiece(layout, "marker", x + 30 + (i - (seats.length - 1) / 2) * 12, y + 40, {
+        addPiece(layout, x + 30 + (i - (seats.length - 1) / 2) * 12, y + 40, {
+          type: "marker",
           seat,
           size: 15,
         }),
@@ -184,7 +211,7 @@ function factionTracks(c, s, layout, offers) {
   });
   footer(c, "同盟は影響力4以上で獲得。首位の保持中は +2 VP");
 }
-function drawStrategy(c, s, layout, group) {
+function drawStrategy(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout, group: number) {
   const all = strategyOffers(s),
     sets = [all.slice(0, 6), all.slice(6, 14), all.slice(14)],
     offers = sets[group];
@@ -261,7 +288,7 @@ function drawStrategy(c, s, layout, group) {
     );
     const owners = s.occupied[o.space] ?? [];
     owners.forEach((seat, n) =>
-      addPiece(layout, "worker", x + w - 24 - n * 21, y + h - 12, { seat, size: 30 }),
+      addPiece(layout, x + w - 24 - n * 21, y + h - 12, { type: "worker", seat, size: 30 }),
     );
     target(
       layout,
@@ -271,7 +298,7 @@ function drawStrategy(c, s, layout, group) {
       h,
       o.label + " " + o.cost + "G",
       { type: "place", id: o.id },
-      !o.enabled || s.rules.includes(o.rule),
+      !o.enabled || (o.rule !== undefined && s.rules.includes(o.rule)),
     );
   });
   footer(
@@ -285,8 +312,8 @@ function drawStrategy(c, s, layout, group) {
       " G",
   );
 }
-let felt;
-function matchCloth(c, w, h) {
+let felt: HTMLCanvasElement;
+function matchCloth(c: CanvasRenderingContext2D, w: number, h: number) {
   const gradient = c.createRadialGradient(w * 0.48, h * 0.43, 20, w / 2, h / 2, w * 0.61);
   gradient.addColorStop(0, "#35675b");
   gradient.addColorStop(0.64, "#234c45");
@@ -319,16 +346,22 @@ function matchCloth(c, w, h) {
   text(c, "♣", 227, h - 252, 37, "#69836a");
   text(c, "♦", w - 227, h - 252, 37, "#69836a");
 }
-function drawMatch(c, s, layout, clearing) {
+function drawMatch(
+  c: CanvasRenderingContext2D,
+  s: PlayerView,
+  layout: Layout,
+  clearing: ClearingTrick | null,
+) {
   felt ??= surface(boardWidth, boardDepth, matchCloth);
   const mid = layout.width / 2;
+  const match = matchOf(s);
   c.drawImage(felt, 0, 0, layout.width, boardDepth);
   text(c, "D A I F U G O", mid, 98, 38, "#ddc68c");
-  const top = clearing?.top ?? s.match.top?.cards ?? [],
-    pile = clearing?.pile ?? trickCards(s.match);
-  const effects = (clearing?.effects ?? s.match.lastEffects ?? []).map((id) => effectNames[id]);
+  const top = clearing?.top ?? match.top?.cards ?? [],
+    pile = clearing?.pile ?? trickCards(match);
+  const effects = (clearing?.effects ?? match.lastEffects ?? []).map((id) => effectNames[id]);
   const last = top.map((card) => card.id.replace("joker", "JK ")).join("   ");
-  const player = top.length ? s.players[s.match.last].name : "";
+  const player = top.length && match.last !== null ? s.players[match.last].name : "";
   text(
     c,
     !top.length
@@ -350,10 +383,10 @@ function drawMatch(c, s, layout, clearing) {
       offset = i - older - (count - 1) / 2;
     addPiece(
       layout,
-      "card",
       old ? mid - 22 + Math.sin(i * 5.7) * 24 : mid + 11 + offset * step,
       old ? 409 + Math.cos(i * 3.3) * 18 : 402 + Math.abs(offset) * 3,
       {
+        type: "card",
         card,
         size: 161,
         turn: old ? -13 + ((i * 7) % 25) : 4 - offset * 3,
@@ -368,10 +401,10 @@ function drawMatch(c, s, layout, clearing) {
   } else shadow(c, mid + 8, 434, 147 + (step * (count - 1)) / 2, 135);
   text(c, last || "最初の札を出してください", mid, 600, last ? 34 : 27, "#f5e8be");
   const conditions = [
-    s.match.revolution ? "革命中" : "通常",
-    s.match.back && "11バック",
-    s.match.lock && "縛り " + s.match.lock,
-    s.match.direction === 1 ? "時計回り" : "反時計回り",
+    match.revolution ? "革命中" : "通常",
+    match.back && "11バック",
+    match.lock && "縛り " + match.lock,
+    match.direction === 1 ? "時計回り" : "反時計回り",
   ];
   text(
     c,
@@ -382,7 +415,7 @@ function drawMatch(c, s, layout, clearing) {
     "#e0d2a6",
   );
 }
-function drawHand(c, s, layout, selected) {
+function drawHand(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout, selected: string[]) {
   const p = s.players[0];
   if (s.phase === "equip") {
     p.skills.forEach((id, i) => {
@@ -417,8 +450,8 @@ function drawHand(c, s, layout, selected) {
     s.pool.forEach((card, i) => {
       const x = layout.width / 2 - 120 + i * 240;
       shadow(c, x + 7, 367, 78, 93);
-      if (card) addPiece(layout, "card", x, 355, { card, size: 119 });
-      else addPiece(layout, "back", x, 355, { size: 119 });
+      if (card) addPiece(layout, x, 355, { type: "card", card, size: 119 });
+      else addPiece(layout, x, 355, { type: "back", size: 119 });
       text(c, card ? card.id : "非公開札", x, 482, 25, "#624d39");
       target(
         layout,
@@ -432,7 +465,7 @@ function drawHand(c, s, layout, selected) {
       );
     });
   } else {
-    addPiece(layout, "deck", layout.width / 2, 359, { size: 119 });
+    addPiece(layout, layout.width / 2, 359, { type: "deck", size: 119 });
     shadow(c, layout.width / 2 + 5, 374, 100, 100);
     text(c, "DRAW PILE", layout.width / 2, 484, 21, "#664c32");
   }
@@ -445,7 +478,7 @@ function drawHand(c, s, layout, selected) {
         : "あなたの手札　" + p.count + " 枚",
   );
 }
-function drawResults(c, s, layout) {
+function drawResults(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) {
   const final = s.phase === "finished",
     results = final
       ? s.players.map((_, id) => id).sort((a, b) => score(s, b) - score(s, a))
@@ -470,7 +503,8 @@ function drawResults(c, s, layout) {
         21,
         "#694c29",
       );
-    addPiece(layout, "coins", compact ? cx - 81 : cx, y + (compact ? 186 : 228), {
+    addPiece(layout, compact ? cx - 81 : cx, y + (compact ? 186 : 228), {
+      type: "coins",
       count: 4 - i,
       size: compact ? 39 : 62,
     });
@@ -493,9 +527,15 @@ function drawResults(c, s, layout) {
       : "次回の配置順　" + results.map((id) => s.players[id].name).join(" → "),
   );
 }
-export function centerBoard(s, group, selected, portrait = false, clearing = null) {
-  const layout = { width: portrait ? 780 : boardWidth, portrait, pieces: [], targets: [] };
-  layout.print = surface(layout.width, boardDepth, (c) => {
+export function centerBoard(
+  s: PlayerView,
+  group: number,
+  selected: string[],
+  portrait = false,
+  clearing: ClearingTrick | null = null,
+) {
+  const layout: Layout = { width: portrait ? 780 : boardWidth, portrait, pieces: [], targets: [] };
+  const print = surface(layout.width, boardDepth, (c) => {
     if (s.phase === "match") return drawMatch(c, s, layout, clearing);
     title(c, s);
     if (s.phase === "market") drawMarket(c, s, layout);
@@ -530,10 +570,10 @@ export function centerBoard(s, group, selected, portrait = false, clearing = nul
       footer(c, "主契約の効果はこのラウンド中に適用されます");
     } else drawResults(c, s, layout);
   });
-  return layout;
+  return { ...layout, print };
 }
 
-export function seatBoard(s, seat) {
+export function seatBoard(s: PlayerView, seat: number) {
   const p = s.players[seat],
     w = matSize[0],
     h = matSize[1];

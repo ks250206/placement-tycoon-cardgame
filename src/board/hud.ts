@@ -1,6 +1,8 @@
-import { factions, rules, score, skills } from "../economy.js";
-import { phases, turnName, hasTurn, seatInfo } from "./presentation.js";
-import { box, text } from "./print.js";
+import type { PlayerView } from "../model.ts";
+import type { BoardModel, Command, Page, Rect, ScreenHit } from "./types.ts";
+import { factions, rules, score, skills } from "../economy.ts";
+import { phases, turnName, hasTurn, seatInfo } from "./presentation.ts";
+import { box, context2D, text } from "./print.ts";
 
 export const sans = '"Noto Sans CJK JP","Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif';
 const serif = 'Georgia,"Yu Mincho","Noto Serif CJK JP",serif';
@@ -9,30 +11,57 @@ const light = "#f8efd9",
   gold = "#eac777";
 const seatColors = ["#84c8e5", "#ef9f85", "#a8d294", "#d6a6df"];
 const seatBases = ["#203d4d", "#543432", "#2f4738", "#48394e"];
-let measure;
-function widthOf(value, size, weight = 600) {
-  measure ??= document.createElement("canvas").getContext("2d");
+let measure: CanvasRenderingContext2D;
+function widthOf(value: string, size: number, weight = 600) {
+  measure ??= context2D(document.createElement("canvas"));
   measure.font = weight + " " + size + "px " + sans;
   return Math.ceil(measure.measureText(value).width);
 }
-function line(c, value, x, y, size, color = light, align = "left", font = sans, weight = 600, max) {
+function line(
+  c: CanvasRenderingContext2D,
+  value: string | number,
+  x: number,
+  y: number,
+  size: number,
+  color = light,
+  align: CanvasTextAlign = "left",
+  font = sans,
+  weight = 600,
+  max?: number,
+) {
   c.font = weight + " " + size + "px " + font;
   c.fillStyle = color;
   c.textAlign = align;
   c.textBaseline = "middle";
   c.fillText(String(value), x, y, max);
 }
-function gradient(c, x, y, w, h, a, b) {
+function gradient(
+  c: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  a: string,
+  b: string,
+) {
   const g = c.createLinearGradient(x, y, x + w, y + h);
   g.addColorStop(0, a);
   g.addColorStop(1, b);
   return g;
 }
-function lineAcross(c, x, y, w, color) {
+function lineAcross(c: CanvasRenderingContext2D, x: number, y: number, w: number, color: string) {
   c.fillStyle = color;
   c.fillRect(x, y, w, 1);
 }
-function button(c, x, y, w, h, caption, primary = false) {
+function button(
+  c: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  caption: string,
+  primary = false,
+) {
   const fill = primary
     ? gradient(c, x, y, 0, h, "#f4d995", "#c79a50")
     : gradient(c, x, y, 0, h, "#31413e", "#20322f");
@@ -50,11 +79,18 @@ function button(c, x, y, w, h, caption, primary = false) {
     w - 8,
   );
 }
-function region(x, y, w, h, label, command, details = {}) {
-  return { x, y, w, h, label, command, ...details };
+function region(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  label: string,
+  command: Command,
+): ScreenHit {
+  return { x, y, w, h, label, command };
 }
 
-export function hudLayout(w, h, s, ui) {
+export function hudLayout(w: number, h: number, s: PlayerView, ui: BoardModel) {
   const narrow = w < 630,
     short = h < 520;
   const pad = Math.round(Math.max(7, Math.min(26, w * 0.018)));
@@ -66,7 +102,7 @@ export function hudLayout(w, h, s, ui) {
   const font = short ? 10 : narrow ? 11 : 12;
   const badgeH = font + 5;
   const rows = s.players.map((p) => {
-    const lines = [[]];
+    const lines: { name: string; width: number }[][] = [[]];
     let used = 0;
     for (const id of p.equipped) {
       const name = id === "J" ? "J 11バック" : skills[id],
@@ -75,7 +111,7 @@ export function hudLayout(w, h, s, ui) {
         lines.push([]);
         used = 0;
       }
-      lines.at(-1).push({ name, width });
+      lines.at(-1)!.push({ name, width });
       used += width + 4;
     }
     return lines;
@@ -136,7 +172,13 @@ export function hudLayout(w, h, s, ui) {
     boardBottom,
   };
 }
-export function header(c, m, s, hits) {
+export type HudLayout = ReturnType<typeof hudLayout>;
+export function header(
+  c: CanvasRenderingContext2D,
+  m: HudLayout,
+  s: PlayerView,
+  hits: ScreenHit[],
+) {
   const { w, pad, topBar, gridY, inset, tileW, tileH, gap, cols, narrow, short } = m;
   c.fillStyle = gradient(c, 0, 0, w, topBar, "#142e2e", "#142321");
   c.fillRect(0, 0, w, topBar);
@@ -266,12 +308,12 @@ export function header(c, m, s, hits) {
           infoLine +
           "、有効技能 " +
           (info.equipped.join("、") || "なし"),
-        { ui: "menu", page: "seat" + i },
+        { ui: "menu", page: `seat${i}` },
       ),
     );
   });
 }
-function hint(s, ui) {
+function hint(s: PlayerView, ui: BoardModel): string {
   if (s.phase === "finished") return "最終得点  ·  配置VP ＋ 同盟VP";
   if (s.phase === "settlement") return "順位賞金と連敗ボーナス";
   if (s.active !== 0) return s.players[s.active].name + " が考えています";
@@ -279,7 +321,7 @@ function hint(s, ui) {
   if (s.phase === "match") {
     if (ui.selected.length) {
       const names = [...new Set(ui.selected.flatMap((id) => ui.effects.get(id) ?? []))];
-      const legal = ui.buttons.some((b) => b.command.type === "play");
+      const legal = ui.buttons.some((b) => "type" in b.command && b.command.type === "play");
       return legal
         ? ui.selected.join("  ") + (names.length ? "   ✦ " + names.join("・") : "")
         : ui.selected.join("  ") + "　組み合わせを選択";
@@ -299,7 +341,13 @@ function hint(s, ui) {
     contract: "主契約する派閥を選択",
   }[s.phase];
 }
-export function footer(c, m, s, ui, hits) {
+export function footer(
+  c: CanvasRenderingContext2D,
+  m: HudLayout,
+  s: PlayerView,
+  ui: BoardModel,
+  hits: ScreenHit[],
+) {
   const { w, h, footH, pad, gap, short, narrow } = m;
   c.fillStyle = gradient(c, 0, 0, w, footH, "#162c2b", "#202b24");
   c.fillRect(0, 0, w, footH);
@@ -339,7 +387,7 @@ const help = [
   "装備中の技能は上の4席に表示されます。席を押すと、所有技能や確保札も確認できます。",
   "試合の順位賞金は次回へ持ち越します。VPは配置と同盟で獲得します。",
 ];
-function pageCopy(page, s) {
+function pageCopy(page: Page, s: PlayerView): [string, string[]] {
   if (page === "help") return ["遊び方", help];
   if (page === "log")
     return ["行動履歴", s.log.length ? [...s.log].reverse() : ["まだ行動はありません。"]];
@@ -360,7 +408,7 @@ function pageCopy(page, s) {
         "有効技能　" + (p.equipped.map((k) => skills[k]).join("・") || "なし"),
         "所有技能　" + (p.skills.map((k) => skills[k]).join("・") || "なし"),
         "確保札　" + (p.reserved.map((card) => card.id).join("　") || "なし"),
-        "主契約　" + (factions[p.contract] ?? "なし"),
+        "主契約　" + (p.contract === null ? "なし" : factions[p.contract]),
         "投資 " + p.investments + " 件　　　" + p.streak + " 連敗",
       ],
     ];
@@ -379,7 +427,7 @@ function pageCopy(page, s) {
           "　" +
           s.players.map((p, j) => "P" + (j + 1) + " " + p.influence[i]).join(" / ") +
           "　同盟 " +
-          (s.players[s.allies[i]]?.name ?? "なし") +
+          (s.allies[i] === null ? "なし" : s.players[s.allies[i]].name) +
           "　" +
           (s.shared[i]
             ? "共有有効"
@@ -390,7 +438,7 @@ function pageCopy(page, s) {
     ],
   ];
 }
-function wrap(value, width, size) {
+function wrap(value: string, width: number, size: number) {
   const result = [];
   let buf = "";
   for (const ch of value) {
@@ -402,16 +450,31 @@ function wrap(value, width, size) {
   if (buf) result.push(buf);
   return result;
 }
-export function modal(c, m, s, ui, hits, rect) {
+export function modal(
+  c: CanvasRenderingContext2D,
+  m: HudLayout,
+  s: PlayerView,
+  ui: BoardModel,
+  hits: ScreenHit[],
+  rect: Rect,
+) {
   const { w, h, x, y } = rect,
     pad = m.short ? 14 : 20,
     font = m.short ? 13 : 15;
   const menu = ui.page === "menu";
-  const [title, copy] = menu ? ["卓メニュー", []] : pageCopy(ui.page, s);
+  const [title, copy] = ui.page && !menu ? pageCopy(ui.page, s) : ["卓メニュー", []];
   box(c, 1, 1, w - 2, h - 2, 10, gradient(c, 0, 0, w, h, "#213d39", "#172926"), "#d8b671", 2);
   box(c, 6, 6, w - 12, h - 12, 7, null, "#74816a", 1);
   line(c, title, pad, pad + 13, m.short ? 19 : 23, gold, "left", serif);
-  const close = (cx, cy, cw, ch, label, cmd, primary = false) => {
+  const close = (
+    cx: number,
+    cy: number,
+    cw: number,
+    ch: number,
+    label: string,
+    cmd: Command,
+    primary = false,
+  ) => {
     button(c, cx, cy, cw, ch, label, primary);
     hits.push(region(x + cx, y + cy, cw, ch, label, cmd));
   };
@@ -420,7 +483,7 @@ export function modal(c, m, s, ui, hits, rect) {
     bottom = h - pad - 36;
   lineAcross(c, pad, top - 6, w - 2 * pad, "#7c805f");
   if (menu) {
-    const items = [
+    const items: [string, Command][] = [
       ["遊び方", { ui: "menu", page: "help" }],
       ["派閥・共有ルール", { ui: "menu", page: "factions" }],
       ["行動履歴", { ui: "menu", page: "log" }],
@@ -456,7 +519,7 @@ export function modal(c, m, s, ui, hits, rect) {
   }
   return [title, ...shown].join("　");
 }
-export function phaseBanner(c, w, h, s) {
+export function phaseBanner(c: CanvasRenderingContext2D, w: number, h: number, s: PlayerView) {
   const [number, name, english] = phases[s.phase];
   const cut = Math.min(27, w * 0.055);
   c.beginPath();

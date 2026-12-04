@@ -1,20 +1,44 @@
-import { cards } from "./market.js";
+import type { GameState, Player, Rule, Skill, TableState } from "./model.ts";
+import { cards } from "./market.ts";
+
+export interface StrategyOffer {
+  id: string;
+  label: string;
+  cost: number;
+  space: string;
+  capacity: number;
+  used: number;
+  enabled: boolean;
+  category?: number;
+  income?: number;
+  points?: number;
+  rule?: Rule;
+  skill?: Skill;
+  f?: number;
+}
 
 export const factions = ["王党派", "革命派", "商業ギルド", "技能ギルド", "諜報組織"];
-export const skills = { 8: "8切り", J: "11バック", 7: "7渡し", 5: "5スキップ", 9: "9リバース" };
-export const rules = { run: "階段", lock: "縛り", revolution: "革命あり" };
+export const skills: Record<Skill, string> = {
+  8: "8切り",
+  J: "11バック",
+  7: "7渡し",
+  5: "5スキップ",
+  9: "9リバース",
+};
+export const rules: Record<Rule, string> = { run: "階段", lock: "縛り", revolution: "革命あり" };
 export const prizes = [20, 12, 10, 8];
-export const score = (s, id) => s.players[id].vp + 2 * s.allies.filter((a) => a === id).length;
-export const level = (p, f) => (p.contract === f ? p.level : 0);
-export const slots = (p) => 3 + Number(level(p, 3) >= 5);
+export const score = (s: TableState, id: number) =>
+  s.players[id].vp + 2 * s.allies.filter((a) => a === id).length;
+export const level = (p: Player, f: number) => (p.contract === f ? p.level : 0);
+export const slots = (p: Player) => 3 + Number(level(p, 3) >= 5);
 
-function discount(s, p, category, cost) {
+function discount(s: TableState, p: Player, category: number, cost: number) {
   const n = p.uses[category] || 0;
   const strength = level(p, category);
   const personal = n < (category < 2 && strength >= 5 ? 2 : 1) ? Math.min(strength, 2) : 0;
   return Math.max(1, cost - personal - Number(s.shared[category] && !n));
 }
-export function marketOffers(s) {
+export function marketOffers(s: TableState) {
   const p = s.players[s.active];
   return cards.map((card) => {
     const royal = ["K", "A", "2"].includes(card.rank);
@@ -32,10 +56,21 @@ export function marketOffers(s) {
   });
 }
 
-export function strategyOffers(s) {
+export function strategyOffers(s: TableState) {
   const p = s.players[s.active],
-    offers = [];
-  function add(id, label, cost, details = {}, eligible = true) {
+    offers: StrategyOffer[] = [];
+  function add(
+    id: string,
+    label: string,
+    cost: number,
+    details: Partial<
+      Pick<
+        StrategyOffer,
+        "space" | "capacity" | "category" | "income" | "points" | "f" | "rule" | "skill"
+      >
+    > = {},
+    eligible = true,
+  ) {
     const { space = id, capacity = 1 } = details;
     const used = s.occupied[space]?.length || 0;
     offers.push({
@@ -56,9 +91,19 @@ export function strategyOffers(s) {
   [7, 15, 24].forEach((cost, i) =>
     add("vp" + i, "一般VP・" + ["小", "中", "大"][i], cost, { points: i + 1 }),
   );
-  for (const [rule, cost] of Object.entries({ run: 4, lock: 3, revolution: 6 }))
+  for (const [rule, cost] of [
+    ["run", 4],
+    ["lock", 3],
+    ["revolution", 6],
+  ] as const)
     add(rule, rules[rule], discount(s, p, 1, cost), { category: 1, rule });
-  for (const [skill, cost] of Object.entries({ 8: 10, J: 8, 7: 8, 5: 6, 9: 6 }))
+  for (const [skill, cost] of [
+    ["5", 6],
+    ["7", 8],
+    ["8", 10],
+    ["9", 6],
+    ["J", 8],
+  ] as const)
     add(
       "skill" + skill,
       skills[skill],
@@ -86,7 +131,7 @@ export function strategyOffers(s) {
   return offers;
 }
 
-export function place(s, offer) {
+export function place(s: GameState, offer: StrategyOffer) {
   const id = s.active,
     p = s.players[id];
   p.gold -= offer.cost;

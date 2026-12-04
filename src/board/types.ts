@@ -1,0 +1,94 @@
+import type { CSSProperties } from "react";
+import type {
+  Action,
+  Card,
+  LegalAction,
+  PlayAction,
+  PlayerView,
+  Skill,
+  TableEffect,
+} from "../model.ts";
+
+export type Page = "menu" | "help" | "log" | "factions" | `seat${number}`;
+export type Command =
+  | Action
+  | { group: number }
+  | { pick: string }
+  | { ui: "menu"; page: Page }
+  | { ui: "index"; index: number }
+  | { ui: "inspect"; id: string }
+  | {
+      ui: "close" | "fast" | "flat" | "zoom" | "clear" | "gift" | "cancelGift" | "save" | "restart";
+    };
+export interface Button {
+  label: string;
+  command: Command;
+  primary?: boolean;
+}
+export interface BoardModel {
+  flat: boolean;
+  zoom: boolean;
+  group: number;
+  page: Page | null;
+  index: number;
+  fast: boolean;
+  selected: string[];
+  gift: boolean;
+  inspected: string | null;
+  options: LegalAction[];
+  buttons: Button[];
+  effects: Map<string, string[]>;
+  gifts: PlayAction[];
+}
+export interface ClearingTrick {
+  pile: Card[];
+  top: Card[];
+  effects: (Skill | TableEffect)[];
+}
+export interface Point {
+  x: number;
+  y: number;
+}
+export interface Rect extends Point {
+  w: number;
+  h: number;
+}
+interface Hit {
+  label: string;
+  command?: Command;
+  disabled?: boolean;
+  card?: string;
+  pressed?: boolean;
+  board?: boolean;
+}
+export type ScreenHit = Hit & (Rect | { corners: Point[]; raisedCorners?: Point[] });
+export interface Target extends Hit, Rect {
+  style: CSSProperties;
+}
+export interface BoardTarget extends Hit {
+  x: number;
+  z: number;
+  w: number;
+  h: number;
+  height: number;
+}
+export type Piece = (
+  | { type: "worker"; seat: number }
+  | { type: "marker"; seat: number }
+  | { type: "deck" }
+  | { type: "back" }
+  | { type: "coins"; count: number }
+  | { type: "card"; card: Card; turn?: number; zone?: "played"; layer?: number }
+) & { size: number };
+export interface Layout {
+  width: number;
+  portrait: boolean;
+  pieces: (Piece & { x: number; z: number })[];
+  targets: BoardTarget[];
+}
+export interface Tableau {
+  update(s: PlayerView, model: BoardModel): void;
+  focus(label: string | null, keyboard?: boolean): void;
+  pan(dx: number, dy: number): void;
+  destroy(): void;
+}

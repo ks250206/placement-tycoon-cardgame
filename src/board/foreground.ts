@@ -1,16 +1,22 @@
-import { BaseTexture, BLEND_MODES } from "pixi.js";
+import type { Application } from "pixi.js";
+import type { PlayerView } from "../model.ts";
+import type { BoardModel, Command, ScreenHit, Target } from "./types.ts";
+import type { HudLayout } from "./hud.ts";
+import { refreshCanvasTexture } from "./texture.ts";
+import { BaseTexture, BLEND_MODES, Renderer } from "pixi.js";
 import {
   Camera,
   Container3D,
   Mesh3D,
   StandardMaterial,
+  StandardMaterialAlphaMode,
   StandardMaterialTexture,
 } from "pixi3d/pixi7";
-import { surface, cardFace, box } from "./print.js";
-import { header, footer, modal, phaseBanner, hudLayout } from "./hud.js";
-import { sortedHand } from "./presentation.js";
+import { surface, cardFace, box } from "./print.ts";
+import { header, footer, modal, phaseBanner, hudLayout } from "./hud.ts";
+import { sortedHand } from "./presentation.ts";
 
-function destroyChildren(parent) {
+function destroyChildren(parent: Container3D) {
   for (const item of parent.removeChildren()) item.destroy({ children: true });
 }
 function glitter() {
@@ -36,10 +42,11 @@ function glitter() {
     c.fill();
   });
 }
-function rounded(c, w, h, fill, stroke) {
+function rounded(c: CanvasRenderingContext2D, w: number, h: number, fill: string, stroke?: string) {
   box(c, 1, 1, w - 2, h - 2, 9, fill, stroke, 3);
 }
-export function foreground(app, root) {
+export function foreground(app: Application<HTMLCanvasElement>, root: Container3D) {
+  if (!(app.renderer instanceof Renderer)) throw Error("3D描画にはWebGLが必要です");
   const camera = new Camera(app.renderer);
   camera.orthographic = true;
   camera.near = 1;
@@ -52,64 +59,74 @@ export function foreground(app, root) {
     announcement = new Container3D(),
     focus = new Container3D();
   [fixed, hand, popup, announcement, focus].forEach((c) => root.addChild(c));
-  const cache = new Map();
+  const cache = new Map<string, { mat: StandardMaterial; base: BaseTexture; revision?: object }>();
   const proto = Mesh3D.createQuad(),
     quad = proto.geometry;
-  proto.material.destroy();
+  proto.material?.destroy();
   proto.destroy();
   // The card edge material is shared by cubes and quads. Pixi3D caches its shader per material.
-  quad.tangents = { buffer: new Float32Array([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1]) };
+  quad.tangents = {
+    normalized: false,
+    buffer: new Float32Array([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1]),
+  };
   const block = Mesh3D.createCube(),
     cube = block.geometry;
-  block.material.destroy();
+  block.material?.destroy();
   block.destroy();
-  function ink(key, make, revision, blend = false) {
+  function ink(key: string, make: () => HTMLCanvasElement, revision?: object, blend = false) {
     let entry = cache.get(key);
     if (!entry) {
       const mat = new StandardMaterial();
       mat.unlit = true;
       mat.doubleSided = true;
       mat.camera = camera;
-      mat.alphaMode = blend ? "blend" : "mask";
+      mat.alphaMode = blend ? StandardMaterialAlphaMode.blend : StandardMaterialAlphaMode.mask;
       mat.alphaCutoff = 0.09;
       const base = BaseTexture.from(make());
       mat.baseColorTexture = new StandardMaterialTexture(base);
       entry = { mat, base, revision };
       cache.set(key, entry);
     } else if (entry.revision !== revision) {
-      const image = make(),
-        base = entry.base,
-        canvas = base.resource.source;
-      if (canvas.width !== image.width || canvas.height !== image.height) {
-        canvas.width = image.width;
-        canvas.height = image.height;
-        base.resource.resize(image.width, image.height);
-      }
-      const c = canvas.getContext("2d");
-      c.clearRect(0, 0, canvas.width, canvas.height);
-      c.drawImage(image, 0, 0);
-      base.update();
+      refreshCanvasTexture(entry.base, make());
       entry.revision = revision;
     }
     return entry.mat;
   }
-  function plane(parent, material, x, y, z, w, h) {
+  function plane(
+    parent: Container3D,
+    material: StandardMaterial,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+  ) {
     const mesh = new Mesh3D(quad, material);
     mesh.position.set(x, y, z);
     mesh.scale.set(w / 2, h / 2, 1);
     parent.addChild(mesh);
     return mesh;
   }
-  let m,
-    s,
-    ui,
-    cards = [],
-    stars = [],
-    activeBanner,
-    bannerKey,
+  let m: HudLayout,
+    s: PlayerView,
+    ui: BoardModel,
+    cards: { group: Container3D; x: number; y: number; baseZ: number; lift: number; id: string }[] =
+      [],
+    stars: { node: Mesh3D; k: number; i: number; width: number; height: number }[] = [],
+    activeBanner: Mesh3D,
+    bannerKey: string,
     bannerTime = -Infinity;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  function stamp(parent, key, x, y, z, w, h, draw) {
+  function stamp(
+    parent: Container3D,
+    key: string,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    draw: (c: CanvasRenderingContext2D) => void,
+  ) {
     const d = Math.min(app.renderer.resolution, 2, 3072 / w, 3072 / h);
     const mat = ink(
       key,
@@ -125,7 +142,7 @@ export function foreground(app, root) {
   function inspectionLift() {
     return m.short ? 11 : Math.min(23, m.handH * 0.15);
   }
-  function makeHands(hits) {
+  function makeHands(hits: ScreenHit[]) {
     cards = [];
     stars = [];
     if (!m.handH) return;
@@ -194,8 +211,12 @@ export function foreground(app, root) {
         }
       }
       const canPick = s.active === 0 && ["scout", "match"].includes(s.phase);
-      const gift = ui.gift && ui.gifts.find((a) => a.gift === card.id);
-      const command = ui.gift ? gift : canPick ? { pick: card.id } : { ui: "inspect", id: card.id };
+      const gift = ui.gifts.find((a) => a.gift === card.id);
+      const command: Command | undefined = ui.gift
+        ? gift
+        : canPick
+          ? { pick: card.id }
+          : { ui: "inspect", id: card.id };
       const label =
         card.id +
         (ui.gift ? "を渡す" : canPick ? "を選択" : "を確認") +
@@ -233,7 +254,7 @@ export function foreground(app, root) {
       });
     });
   }
-  function update(state, model) {
+  function update(state: PlayerView, model: BoardModel) {
     s = state;
     ui = model;
     const { width: w, height: h } = app.screen;
@@ -245,7 +266,7 @@ export function foreground(app, root) {
     destroyChildren(popup);
     destroyChildren(announcement);
     destroyChildren(focus);
-    const hits = [];
+    const hits: ScreenHit[] = [];
     let reading = "";
     stamp(fixed, "header", 0, 0, 205, w, m.headerH, (c) => header(c, m, s, hits));
     makeHands(hits);
@@ -291,7 +312,7 @@ export function foreground(app, root) {
     tick(performance.now());
     return { hits, metrics: m, reading };
   }
-  function noteFocus(hit, keyboard = false) {
+  function noteFocus(hit: Target | null | undefined, keyboard = false) {
     destroyChildren(focus);
     const id = hit?.card ?? null;
     if (hit && !id) {
@@ -312,7 +333,7 @@ export function foreground(app, root) {
       p.group.scale.set(on ? 1.055 : 1);
     }
   }
-  function tick(now) {
+  function tick(now: number) {
     if (!m || !activeBanner) return false;
     const age = now - bannerTime,
       duration = reduced.matches ? 1150 : 1490;
@@ -354,7 +375,7 @@ export function foreground(app, root) {
     destroy() {
       for (const p of [fixed, hand, popup, announcement, focus]) p.destroy({ children: true });
       for (const { mat } of cache.values()) {
-        mat.baseColorTexture.destroy(true);
+        mat.baseColorTexture?.destroy(true);
         mat.destroy();
       }
       quad.destroy();

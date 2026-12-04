@@ -1,3 +1,14 @@
+import type { Card, Phase, PlayerView } from "./model.ts";
+import type {
+  BoardModel,
+  ClearingTrick,
+  Point,
+  Rect,
+  ScreenHit,
+  Tableau,
+  Target,
+} from "./board/types.ts";
+import { refreshCanvasTexture } from "./board/texture.ts";
 import { Application, BaseTexture, utils } from "pixi.js";
 import {
   Camera,
@@ -12,9 +23,9 @@ import {
   StandardMaterial,
   StandardMaterialTexture,
 } from "pixi3d/pixi7";
-import { clearedTrick } from "./board/presentation.js";
-import { foreground } from "./board/foreground.js";
-import { centerBoard, seatBoard, matSize, seats } from "./board/layout.js";
+import { clearedTrick } from "./board/presentation.ts";
+import { foreground } from "./board/foreground.ts";
+import { centerBoard, seatBoard, matSize, seats } from "./board/layout.ts";
 import {
   surface,
   wood,
@@ -26,7 +37,7 @@ import {
   box,
   text,
   frame as printedFrame,
-} from "./board/print.js";
+} from "./board/print.ts";
 
 // Extrude the silhouette with a chamfer on both faces, in local X/Y with feet at Y=0.
 function workerGeometry() {
@@ -54,9 +65,9 @@ function workerGeometry() {
     [0, 0.25],
     [-0.18, 0],
   ];
-  const positions = [],
-    normals = [];
-  function tri(a, b, c) {
+  const positions: number[] = [],
+    normals: number[] = [];
+  function tri(a: number[], b: number[], c: number[]) {
     const u = b.map((n, i) => n - a[i]),
       v = c.map((n, i) => n - a[i]),
       n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
@@ -82,14 +93,17 @@ function workerGeometry() {
       tri(rings[j][i], rings[j + 1][k], rings[j][k]);
       tri(rings[j][i], rings[j + 1][i], rings[j + 1][k]);
     }
-  return Object.assign(new MeshGeometry3D(), {
-    positions: { buffer: new Float32Array(positions) },
-    normals: { buffer: new Float32Array(normals) },
-    indices: { buffer: Uint16Array.from({ length: positions.length / 3 }, (_, i) => i) },
-  });
+  const geometry = new MeshGeometry3D();
+  geometry.positions = { buffer: new Float32Array(positions), normalized: false };
+  geometry.normals = { buffer: new Float32Array(normals), normalized: false };
+  geometry.indices = {
+    buffer: Uint16Array.from({ length: positions.length / 3 }, (_, i) => i),
+    normalized: false,
+  };
+  return geometry;
 }
 // Clip projected table and hand hit areas where the opaque status and action panels cover them.
-function clipAtY(points, boundary, sign) {
+function clipAtY(points: Point[], boundary: number, sign: number): Point[] {
   const clipped = [];
   for (let i = 0; i < points.length; i++) {
     const a = points[(i + points.length - 1) % points.length],
@@ -103,8 +117,11 @@ function clipAtY(points, boundary, sign) {
   }
   return clipped;
 }
-export function mountTableau(host, onTargets) {
-  const app = new Application({
+export function mountTableau(
+  host: HTMLElement,
+  onTargets: (hits: Target[], description: string) => void,
+): Tableau {
+  const app = new Application<HTMLCanvasElement>({
     width: 1440,
     height: 620,
     backgroundColor: 0x422a1c,
@@ -116,15 +133,15 @@ export function mountTableau(host, onTargets) {
   const frontRoot = new Container3D();
   const front = foreground(app, frontRoot);
   const camera = Camera.main,
-    materials = new Map(),
-    geometries = new Map(),
-    revisions = new Map(),
+    materials = new Map<string, StandardMaterial>(),
+    geometries = new Map<string, MeshGeometry3D>(),
+    revisions = new Map<string, string | HTMLCanvasElement>(),
     root = new Container3D(),
     dynamicRoot = new Container3D();
   app.stage.addChild(root, frontRoot);
   root.addChild(dynamicRoot);
-  const lights = [];
-  function light(x, y, z, intensity) {
+  const lights: Light[] = [];
+  function light(x: number, y: number, z: number, intensity: number) {
     const l = new Light();
     l.type = LightType.directional;
     l.position.set(x, y, z);
@@ -137,9 +154,10 @@ export function mountTableau(host, onTargets) {
   }
   light(-7, 11, 7, 3.1);
   light(4, 8, -3, 1.4);
-  function paint(hex, lit = false) {
+  function paint(hex: string, lit = false) {
     const key = hex + lit;
-    if (materials.has(key)) return materials.get(key);
+    const cached = materials.get(key);
+    if (cached) return cached;
     const m = new StandardMaterial();
     m.doubleSided = true;
     m.unlit = !lit;
@@ -154,8 +172,9 @@ export function mountTableau(host, onTargets) {
     materials.set(key, m);
     return m;
   }
-  function printed(key, make) {
-    if (materials.has(key)) return materials.get(key);
+  function printed(key: string, make: () => HTMLCanvasElement) {
+    const cached = materials.get(key);
+    if (cached) return cached;
     const m = new StandardMaterial();
     m.doubleSided = true;
     m.unlit = true;
@@ -163,28 +182,34 @@ export function mountTableau(host, onTargets) {
     materials.set(key, m);
     return m;
   }
-  function reprint(key, revision, draw) {
+  function reprint(
+    key: string,
+    revision: string | HTMLCanvasElement,
+    draw: () => HTMLCanvasElement,
+  ) {
     if (!materials.has(key)) {
       revisions.set(key, revision);
       return printed(key, draw);
     }
-    const material = materials.get(key);
+    const material = materials.get(key)!;
     if (revisions.get(key) !== revision) {
-      const base = material.baseColorTexture.baseTexture;
-      const image = draw(),
-        canvas = base.resource.source;
-      if (canvas.width !== image.width || canvas.height !== image.height) {
-        canvas.width = image.width;
-        canvas.height = image.height;
-        base.resource.resize(image.width, image.height);
-      }
-      canvas.getContext("2d").drawImage(image, 0, 0);
-      base.update();
+      refreshCanvasTexture(material.baseColorTexture!.baseTexture, draw());
       revisions.set(key, revision);
     }
     return material;
   }
-  function shape(parent, type, material, x, y, z, w, h, d, angle = 0) {
+  function shape(
+    parent: Container3D,
+    type: "cube" | "plane" | "worker" | "coin" | "disc",
+    material: StandardMaterial,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    h: number,
+    d: number,
+    angle = 0,
+  ) {
     if (!geometries.has(type)) {
       if (type === "worker") geometries.set(type, workerGeometry());
       else {
@@ -200,14 +225,24 @@ export function mountTableau(host, onTargets) {
         prototype.destroy();
       }
     }
-    const mesh = new Mesh3D(geometries.get(type), material);
+    const mesh = new Mesh3D(geometries.get(type)!, material);
     mesh.position.set(x / 100, y / 100, z / 100);
     mesh.scale.set(w / 100, h / 100, d / 100);
     if (angle) mesh.rotationQuaternion.setEulerAngles(0, angle, 0);
     parent.addChild(mesh);
     return mesh;
   }
-  function slab(parent, x, y, z, w, height, d, color, angle = 0) {
+  function slab(
+    parent: Container3D,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    height: number,
+    d: number,
+    color: string,
+    angle = 0,
+  ) {
     return shape(
       parent,
       "cube",
@@ -221,10 +256,27 @@ export function mountTableau(host, onTargets) {
       angle,
     );
   }
-  function sheet(parent, mat, x, y, z, w, d, angle = 0) {
+  function sheet(
+    parent: Container3D,
+    mat: StandardMaterial,
+    x: number,
+    y: number,
+    z: number,
+    w: number,
+    d: number,
+    angle = 0,
+  ) {
     return shape(parent, "plane", mat, x, y, z, w / 2, 1, d / 2, angle);
   }
-  function token(parent, x, z, base, size, seat, angle = 0) {
+  function token(
+    parent: Container3D,
+    x: number,
+    z: number,
+    base: number,
+    size: number,
+    seat: number,
+    angle = 0,
+  ) {
     return shape(
       parent,
       "worker",
@@ -238,7 +290,14 @@ export function mountTableau(host, onTargets) {
       angle,
     );
   }
-  function coins(parent, x, z, base, size, count) {
+  function coins(
+    parent: Container3D,
+    x: number,
+    z: number,
+    base: number,
+    size: number,
+    count: number,
+  ) {
     // A ridged edge and a separately stamped face keep the stacks readable from each camera angle.
     const side = printed("coin-edge-" + count, () =>
       surface(128, count * 9, (c, w, h) => {
@@ -272,7 +331,7 @@ export function mountTableau(host, onTargets) {
       1,
     ).rotationQuaternion.setEulerAngles(90, 0, 0);
   }
-  function deck(parent, x, z, base, size) {
+  function deck(parent: Container3D, x: number, z: number, base: number, size: number) {
     const h = size * 1.36;
     for (let i = 0; i < 4; i++) {
       slab(parent, x, base + i * 4, z, size, 3, h, "#c6af80", -7);
@@ -280,7 +339,11 @@ export function mountTableau(host, onTargets) {
     }
     sheet(parent, printed("back", back), x, base + 16.5, z, size, h, -7);
   }
-  function card(parent, p, base) {
+  function card(
+    parent: Container3D,
+    p: { card: Card; size: number; x: number; z: number; turn?: number },
+    base: number,
+  ) {
     const group = new Container3D();
     parent.addChild(group);
     group.position.set(p.x / 100, base / 100, p.z / 100);
@@ -306,9 +369,9 @@ export function mountTableau(host, onTargets) {
   ];
   const isPortrait = () => host.clientWidth / host.clientHeight < 1.12;
   const currentSeats = () => (isPortrait() ? portraitSeats : seats);
-  const playerBoards = [];
-  let roundMarker;
-  function floorArt(portrait) {
+  const playerBoards: Container3D[] = [];
+  let roundMarker: Container3D;
+  function floorArt(portrait: boolean) {
     return surface(2040, 1260, (c) => {
       const w = 3400,
         h = 2100;
@@ -320,7 +383,7 @@ export function mountTableau(host, onTargets) {
       shade.addColorStop(1, "rgba(18,10,9,.60)");
       c.fillStyle = shade;
       c.fillRect(0, 0, w, h);
-      const under = (x, z, w, d) => {
+      const under = (x: number, z: number, w: number, d: number) => {
         c.save();
         c.shadowColor = "rgba(23,11,7,.86)";
         c.shadowBlur = 17;
@@ -445,23 +508,30 @@ export function mountTableau(host, onTargets) {
   );
   host.append(app.view);
   app.view.setAttribute("aria-hidden", "true");
-  let layout,
-    state,
-    ui,
-    frontLayout,
-    targets = [],
-    lastPhase = null;
+  let layout: ReturnType<typeof centerBoard>,
+    state: PlayerView,
+    ui: BoardModel,
+    frontLayout: ReturnType<typeof front.update>,
+    targets: Target[] = [],
+    lastPhase: Phase | null = null;
   let flat = false,
     ended = false,
     frame = 0,
-    previous = new Set(),
-    animated = [];
+    previous = new Set<string>(),
+    animated: {
+      mesh: Container3D;
+      x: number;
+      z: number;
+      lift: number;
+      rest: [number, number, number];
+      start: number;
+    }[] = [];
   let panX = 0,
     panY = 0,
     lastDraw = 0;
-  let hoveredCard = null;
-  let clearing = null,
-    movingPile = null;
+  let hoveredCard: string | null = null;
+  let clearing: (ClearingTrick & { since: number }) | null = null;
+  let movingPile: Container3D;
 
   function fitCamera() {
     const { width, height } = app.screen,
@@ -517,12 +587,12 @@ export function mountTableau(host, onTargets) {
   }
   function projectTargets() {
     const { width, height } = app.screen;
-    const world = ui.page
+    const world: ScreenHit[] = ui.page
       ? []
       : layout.targets.map((t) => ({
           ...t,
           board: true,
-          disabled: t.disabled || (state.active !== 0 && !("group" in t.command)),
+          disabled: t.disabled || (state.active !== 0 && !(t.command && "group" in t.command)),
           corners: [
             [0, 0],
             [1, 0],
@@ -533,21 +603,23 @@ export function mountTableau(host, onTargets) {
           ),
         }));
     targets = [...world, ...frontLayout.hits].flatMap((t) => {
-      let points = t.card && t.card === hoveredCard ? t.raisedCorners : t.corners;
-      if (points) {
+      let points: Point[] | undefined;
+      let bounds: Rect;
+      if ("corners" in t) {
+        const corners = t.card === hoveredCard && t.raisedCorners ? t.raisedCorners : t.corners;
         points = clipAtY(
-          clipAtY(points, frontLayout.metrics.headerH, 1),
+          clipAtY(corners, frontLayout.metrics.headerH, 1),
           height - frontLayout.metrics.footH,
           -1,
         );
         if (points.length < 3) return [];
-      }
-      const xs = points?.map((p) => p.x),
-        ys = points?.map((p) => p.y);
-      const x = points ? Math.min(...xs) : t.x,
-        y = points ? Math.min(...ys) : t.y;
-      const w = points ? Math.max(...xs) - x : t.w,
-        h = points ? Math.max(...ys) - y : t.h;
+        const xs = points.map((p) => p.x),
+          ys = points.map((p) => p.y);
+        const x = Math.min(...xs),
+          y = Math.min(...ys);
+        bounds = { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+      } else bounds = t;
+      const { x, y, w, h } = bounds;
       return {
         ...t,
         x,
@@ -590,11 +662,11 @@ export function mountTableau(host, onTargets) {
       project();
     } else if (force === true) project();
   }
-  function release(m) {
+  function release(m: StandardMaterial) {
     m.baseColorTexture?.destroy(true);
     m.destroy();
   }
-  function travel(mesh, x, z, lift, delay = 0) {
+  function travel(mesh: Container3D, x: number, z: number, lift: number, delay = 0) {
     animated.push({
       mesh,
       x,
@@ -604,7 +676,7 @@ export function mountTableau(host, onTargets) {
       start: performance.now() + delay,
     });
   }
-  function drawFrame(now) {
+  function drawFrame(now: number) {
     cancelAnimationFrame(frame);
     frame = 0;
     if (ended || !frontLayout) return;
@@ -638,7 +710,7 @@ export function mountTableau(host, onTargets) {
     lastDraw = now;
     if (pending && !document.hidden) frame = requestAnimationFrame(nextFrame);
   }
-  function nextFrame(now) {
+  function nextFrame(now: number) {
     if (now - lastDraw >= 32) drawFrame(now);
     else frame = requestAnimationFrame(nextFrame);
   }
@@ -647,7 +719,7 @@ export function mountTableau(host, onTargets) {
     else drawFrame(performance.now());
   }
   document.addEventListener("visibilitychange", visible);
-  function rebuildWorld(s, group, selected) {
+  function rebuildWorld(s: PlayerView, group: number, selected: string[]) {
     animated = [];
     for (const child of dynamicRoot.removeChildren()) child.destroy({ children: true });
 
@@ -769,7 +841,7 @@ export function mountTableau(host, onTargets) {
         ),
       );
     }
-    const current = new Set();
+    const current = new Set<string>();
     const motion = !matchMedia("(prefers-reduced-motion: reduce)").matches;
     for (const p of layout.pieces) {
       if (p.type === "marker") {
@@ -793,7 +865,7 @@ export function mountTableau(host, onTargets) {
           ),
           key = p.zone + p.card.id;
         current.add(key);
-        if (motion && p.zone === "played" && !previous.has(key)) {
+        if (motion && p.zone === "played" && !previous.has(key) && s.match?.last != null) {
           const seat = currentSeats()[s.match.last];
           travel(mesh, seat[0] / 100, seat[1] / 100, 0.8);
         }
@@ -802,10 +874,10 @@ export function mountTableau(host, onTargets) {
     previous = current;
     lastPhase = s.phase;
   }
-  function update(s, model) {
+  function update(s: PlayerView, model: BoardModel) {
     if (state !== s) {
-      clearing = clearedTrick(state, s);
-      if (clearing) clearing.since = performance.now();
+      const trick = clearedTrick(state, s);
+      clearing = trick ? { ...trick, since: performance.now() } : null;
     }
     if (!ui || ui.zoom !== model.zoom || state.phase !== s.phase) panX = panY = 0;
     if (

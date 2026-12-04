@@ -1,22 +1,43 @@
+import type { Card } from "../model.ts";
+
+export function context2D(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
+  const context = canvas.getContext("2d");
+  if (!context) throw Error("印刷面を作成できません");
+  return context;
+}
 // Printed surfaces share a coordinate system with the wooden pieces placed on them.
 export const inks = ["#215586", "#8b3034", "#276242", "#663b78"];
 export const lacquers = ["#307cc4", "#c3443d", "#36975a", "#9751b1"];
 export const gold = "#d5aa5d";
-export function surface(w, h, draw) {
+export function surface(
+  w: number,
+  h: number,
+  draw: (ctx: CanvasRenderingContext2D, width: number, height: number) => void,
+) {
   const canvas = document.createElement("canvas");
   canvas.width = Math.ceil(w);
   canvas.height = Math.ceil(h);
-  const ctx = canvas.getContext("2d");
+  const ctx = context2D(canvas);
   draw(ctx, w, h);
   return canvas;
 }
-export function seedRandom(seed) {
+export function seedRandom(seed: number) {
   return () => {
     seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
     return seed / 4294967296;
   };
 }
-export function box(c, x, y, w, h, r, fill, stroke, line = 2) {
+export function box(
+  c: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+  fill?: string | CanvasGradient | null,
+  stroke?: string | null,
+  line = 2,
+) {
   c.beginPath();
   c.roundRect(x, y, w, h, r);
   if (fill) {
@@ -30,12 +51,12 @@ export function box(c, x, y, w, h, r, fill, stroke, line = 2) {
   }
 }
 export function text(
-  c,
-  value,
-  x,
-  y,
-  size,
-  color,
+  c: CanvasRenderingContext2D,
+  value: string | number,
+  x: number,
+  y: number,
+  size: number,
+  color: string,
   font = 'Georgia, "Yu Mincho", serif',
   weight = "bold",
 ) {
@@ -43,9 +64,17 @@ export function text(
   c.textAlign = "center";
   c.textBaseline = "middle";
   c.fillStyle = color;
-  c.fillText(value, x, y);
+  c.fillText(String(value), x, y);
 }
-function engraving(c, x, y, scale, flipX, flipY, color) {
+function engraving(
+  c: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  scale: number,
+  flipX: number,
+  flipY: number,
+  color: string,
+) {
   c.save();
   c.translate(x, y);
   c.scale(flipX * scale, flipY * scale);
@@ -70,7 +99,7 @@ function engraving(c, x, y, scale, flipX, flipY, color) {
   }
   c.restore();
 }
-export function frame(c, w, h, color = gold) {
+export function frame(c: CanvasRenderingContext2D, w: number, h: number, color = gold) {
   for (const inset of [7, 12])
     box(c, inset, inset, w - 2 * inset, h - 2 * inset, 10, null, color, inset === 7 ? 3 : 1.3);
   for (const [x, y, fx, fy] of [
@@ -81,14 +110,14 @@ export function frame(c, w, h, color = gold) {
   ])
     engraving(c, x, y, 0.8, fx, fy, color);
 }
-function grain(c, w, h, amount) {
+function grain(c: CanvasRenderingContext2D, w: number, h: number, amount: number) {
   const random = seedRandom(210);
   for (let i = 0; i < amount; i++) {
     c.fillStyle = i % 2 ? "rgba(69,41,18,.08)" : "rgba(255,246,208,.13)";
     c.fillRect(random() * w, random() * h, random() * 2 + 1, 1);
   }
 }
-export function paper(c, w, h) {
+export function paper(c: CanvasRenderingContext2D, w: number, h: number) {
   const g = c.createRadialGradient(w * 0.42, h * 0.35, 10, w * 0.48, h * 0.48, w * 0.68);
   g.addColorStop(0, "#fff1cf");
   g.addColorStop(0.66, "#e8d1a3");
@@ -98,7 +127,16 @@ export function paper(c, w, h) {
   grain(c, w, h, (w * h) / 36);
   frame(c, w, h, "#936f40");
 }
-export function plaque(c, x, y, w, h, label, size = 26, color = "#24333c") {
+export function plaque(
+  c: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  label: string,
+  size = 26,
+  color = "#24333c",
+) {
   box(c, x - w / 2 + 2, y + 4, w, h, 7, "#927342");
   box(c, x - w / 2, y, w, h, 7, color, "#c39651", 3);
   box(c, x - w / 2 + 5, y + 5, w - 10, h - 10, 4, null, "#af925a", 1);
@@ -106,7 +144,7 @@ export function plaque(c, x, y, w, h, label, size = 26, color = "#24333c") {
   text(c, "◆", x + w / 2 - 17, y + h / 2, 10, "#d4b573");
   text(c, label, x, y + h * 0.53, size, "#fff0c9");
 }
-export function shadow(c, x, y, rx, ry) {
+export function shadow(c: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number) {
   c.save();
   c.translate(x, y);
   c.scale(rx, ry);
@@ -118,7 +156,7 @@ export function shadow(c, x, y, rx, ry) {
   c.fillRect(-1, -1, 2, 2);
   c.restore();
 }
-export function cardFace(card, effect = "") {
+export function cardFace(card: Card, effect = "") {
   return surface(216, 300, (c, w, h) => {
     const isRed = card.suit === "♥" || card.suit === "♦";
     const ink = isRed ? "#923d38" : "#243c42";

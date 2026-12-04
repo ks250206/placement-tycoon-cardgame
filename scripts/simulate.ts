@@ -1,8 +1,18 @@
+import type { Action, PlayerView } from "../src/model.ts";
 // Rotate each policy through all four seats on the same deal seeds.
-import { newGame, transition, playerView, cpuAction } from "../src/game.js";
-import { marketOffers, strategyOffers, score } from "../src/economy.js";
+import { newGame, transition, playerView, cpuAction } from "../src/game.ts";
+import { marketOffers, strategyOffers, score } from "../src/economy.ts";
 
-const policies = ["カード", "節約", "投資", "技能", "単一派閥", "複数派閥", "直接VP", "状況適応"];
+const policies = [
+  "カード",
+  "節約",
+  "投資",
+  "技能",
+  "単一派閥",
+  "複数派閥",
+  "直接VP",
+  "状況適応",
+] as const;
 const seeds = Number(process.argv[2] ?? 1);
 if (!Number.isInteger(seeds) || seeds < 1) throw Error("シード数は正の整数を指定してください");
 const results = policies.map((policy) => ({
@@ -13,7 +23,7 @@ const results = policies.map((policy) => ({
   gold: 0,
   firsts: 0,
 }));
-function decide(s, policy) {
+function decide(s: PlayerView, policy: (typeof policies)[number]): Action | undefined {
   const p = s.players[s.active];
   if (policy === "状況適応") return cpuAction(s);
   if (s.phase === "market") {
@@ -32,7 +42,7 @@ function decide(s, policy) {
     投資: s.round < 12 ? ["invest", "bank"] : [],
     技能: ["skill8", "skillJ", "skill7", "skill5", "skill9"],
     単一派閥: ["support2", "fvp2-3", "fvp2-2", "diplomacy2"],
-    複数派閥: [...Array.from({ length: 5 }, (_, i) => "support" + ((s.round + i) % 5))],
+    複数派閥: Array.from({ length: 5 }, (_, i) => "support" + ((s.round + i) % 5)),
     直接VP: [],
   };
   const offers = strategyOffers(s);

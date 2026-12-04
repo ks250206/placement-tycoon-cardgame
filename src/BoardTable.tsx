@@ -1,7 +1,28 @@
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { controls, effectHints, phases, turnName, sameSet } from "./board/presentation.js";
+import type { PointerEvent } from "react";
+import type { Action, LegalAction, PlayerView, PlayAction } from "./model.ts";
+import type { BoardModel, Command, Page, Tableau, Target } from "./board/types.ts";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { controls, effectHints, phases, turnName, sameSet } from "./board/presentation.ts";
 
-const empty = [];
+interface Props {
+  game: PlayerView;
+  options: LegalAction[];
+  choose: (action: Action) => void;
+  fast: boolean;
+  toggleFast: () => void;
+  save: () => void;
+  restart: () => void;
+  onPause: (value: boolean) => void;
+  onReady: (value: boolean) => void;
+}
+interface Drag {
+  x: number;
+  y: number;
+  originX: number;
+  originY: number;
+  id: number;
+}
+const empty: string[] = [];
 export default function BoardTable({
   game,
   options,
@@ -12,26 +33,26 @@ export default function BoardTable({
   restart,
   onPause,
   onReady,
-}) {
-  const host = useRef(null),
-    renderer = useRef(null),
-    drag = useRef(null),
+}: Props) {
+  const host = useRef<HTMLDivElement>(null),
+    renderer = useRef<Tableau | null>(null),
+    drag = useRef<Drag | null>(null),
     dragged = useRef(false);
-  const [status, setStatus] = useState("loading"),
-    [targets, setTargets] = useState([]),
+  const [status, setStatus] = useState<"loading" | "ready" | "fallback">("loading"),
+    [targets, setTargets] = useState<Target[]>([]),
     [reading, setReading] = useState(""),
     [attempt, setAttempt] = useState(0);
   const [flat, setFlat] = useState(false),
     [zoom, setZoom] = useState(false),
     [group, setGroup] = useState(0);
-  const [page, setPage] = useState(null),
+  const [page, setPage] = useState<Page | null>(null),
     [index, setIndex] = useState(0);
-  const [selection, setSelection] = useState(null),
-    [giftState, setGiftState] = useState(null),
-    [inspected, setInspected] = useState(null);
+  const [selection, setSelection] = useState<{ game: PlayerView; ids: string[] } | null>(null),
+    [giftState, setGiftState] = useState<PlayerView | null>(null),
+    [inspected, setInspected] = useState<string | null>(null);
   const selected = selection?.game === game ? selection.ids : empty,
     gift = giftState === game;
-  const model = useMemo(
+  const model = useMemo<BoardModel>(
     () => ({
       flat,
       zoom,
@@ -45,15 +66,20 @@ export default function BoardTable({
       options,
       buttons: controls(game, options, selected, gift),
       effects: effectHints(game, options, selected),
-      gifts: gift ? options.filter((a) => a.gift && sameSet(a.ids, selected)) : empty,
+      gifts: gift
+        ? options.filter(
+            (a): a is PlayAction & { label: string } =>
+              a.type === "play" && !!a.gift && sameSet(a.ids, selected),
+          )
+        : [],
     }),
     [game, options, flat, zoom, group, page, index, fast, selected, gift, inspected],
   );
   useEffect(() => {
     let live = true;
-    import("./tableau.js")
+    import("./tableau.ts")
       .then(({ mountTableau }) => {
-        if (!live) return;
+        if (!live || !host.current) return;
         renderer.current = mountTableau(host.current, (hits, description) => {
           setTargets(hits);
           setReading(description);
@@ -75,7 +101,7 @@ export default function BoardTable({
     };
   }, [onReady, attempt]);
   useLayoutEffect(() => {
-    if (status !== "ready") return;
+    if (status !== "ready" || !renderer.current) return;
     try {
       renderer.current.update(game, model);
     } catch (e) {
@@ -86,14 +112,14 @@ export default function BoardTable({
       onReady(false);
     }
   }, [game, model, status, onReady]);
-  function open(value) {
+  function open(value: Page | null) {
     setPage(value);
     setIndex(0);
     onPause(Boolean(value));
   }
   useEffect(() => {
     if (!page) return;
-    const key = (e) => {
+    const key = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setPage(null);
         setIndex(0);
@@ -103,19 +129,24 @@ export default function BoardTable({
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [page, onPause]);
-  function activate(cmd) {
+  function activate(cmd?: Command) {
     if (!cmd || dragged.current) return;
     if ("group" in cmd) {
       setGroup(cmd.group);
       return;
     }
-    if (cmd.pick) {
+    if ("pick" in cmd) {
       const ids = selected.includes(cmd.pick)
         ? selected.filter((id) => id !== cmd.pick)
         : game.phase === "scout"
           ? [cmd.pick]
           : [...selected, cmd.pick];
       setSelection({ game, ids });
+      return;
+    }
+    if ("type" in cmd) {
+      setInspected(null);
+      choose(cmd);
       return;
     }
     switch (cmd.ui) {
@@ -161,14 +192,12 @@ export default function BoardTable({
         setGroup(0);
         restart();
         break;
-      default:
-        setInspected(null);
-        choose(cmd);
     }
   }
-  function pointerDown(e) {
+  function pointerDown(e: PointerEvent<HTMLElement>) {
     dragged.current = false;
-    if (!zoom || page || e.target.closest("button[data-front]")) return;
+    if (!zoom || page || (e.target instanceof Element && e.target.closest("button[data-front]")))
+      return;
     drag.current = {
       x: e.clientX,
       y: e.clientY,
@@ -177,7 +206,7 @@ export default function BoardTable({
       id: e.pointerId,
     };
   }
-  function pointerMove(e) {
+  function pointerMove(e: PointerEvent<HTMLElement>) {
     const d = drag.current;
     if (!d || d.id !== e.pointerId) return;
     if (!dragged.current && Math.hypot(e.clientX - d.originX, e.clientY - d.originY) < 6) return;
@@ -241,7 +270,7 @@ export default function BoardTable({
       <span className="sr" role="status" aria-live="polite">
         ラウンド{game.round}、{phases[game.phase][1]}、{turnName(game)}
         {game.phase === "match" &&
-          "、場札 " + (game.match.top?.cards.map((c) => c.id).join("、") || "なし")}
+          "、場札 " + (game.match?.top?.cards.map((c) => c.id).join("、") || "なし")}
       </span>
       <span className="sr" id="folio-copy">
         {reading}

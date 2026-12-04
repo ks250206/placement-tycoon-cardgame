@@ -1,12 +1,28 @@
-import { deal } from "./market.js";
-import { factions, rules, level, slots, marketOffers, strategyOffers, place } from "./economy.js";
-import { legalPlays, matchStart, resolvePlay } from "./match.js";
+import type {
+  Action,
+  GameState,
+  LegalAction,
+  Phase,
+  PlayerView,
+  Rule,
+  Skill,
+  TableState,
+} from "./model.ts";
+import { deal } from "./market.ts";
+import { factions, rules, level, slots, marketOffers, strategyOffers, place } from "./economy.ts";
+import { legalPlays, matchStart, matchOf, resolvePlay } from "./match.ts";
 
-export function newGame(seed = crypto.getRandomValues(new Uint32Array(1))[0], config = {}) {
+export function newGame(
+  seed = crypto.getRandomValues(new Uint32Array(1))[0],
+  config: { rounds?: number; sharedRules?: readonly string[] } = {},
+): GameState {
   const { rounds = 15, sharedRules = [] } = config;
-  if (!Number.isInteger(rounds) || rounds < 1 || sharedRules.some((r) => !Object.hasOwn(rules, r)))
+  const activeRules = sharedRules.filter((r): r is Rule => Object.hasOwn(rules, r));
+  if (!Number.isInteger(rounds) || rounds < 1 || activeRules.length !== sharedRules.length)
     throw Error("未定義のルール設定");
-  const s = {
+  const s: GameState = {
+    match: null,
+    queue: [],
     round: 1,
     rounds,
     seed,
@@ -17,8 +33,8 @@ export function newGame(seed = crypto.getRandomValues(new Uint32Array(1))[0], co
     pool: [],
     shared: Array(5).fill(false),
     allies: Array(5).fill(null),
-    rules: [...sharedRules],
-    initialRules: [...sharedRules],
+    rules: [...activeRules],
+    initialRules: [...activeRules],
     occupied: {},
     log: [],
     receipts: [],
@@ -49,14 +65,14 @@ export function newGame(seed = crypto.getRandomValues(new Uint32Array(1))[0], co
   s.active = s.order[0];
   return s;
 }
-function random(s) {
+function random(s: GameState) {
   s.rng = (Math.imul(s.rng, 1664525) + 1013904223) >>> 0;
   return s.rng / 4294967296;
 }
-function record(s, id, message) {
+function record(s: GameState, id: number, message: string) {
   s.log.push("R" + s.round + " " + s.players[id].name + "　" + message);
 }
-function placementNext(s) {
+function placementNext(s: GameState) {
   const pos = s.order.indexOf(s.active);
   const next = Array.from({ length: 4 }, (_, i) => s.order[(pos + i + 1) % 4]).find(
     (i) => !s.players[i].passed && s.players[i].workers,
@@ -79,7 +95,7 @@ function placementNext(s) {
       s.order.filter((i) => s.players[i].skills.length),
     );
 }
-function strategyStart(s) {
+function strategyStart(s: GameState) {
   s.players.forEach((p) => (p.passed = false));
   s.phase = "strategy";
   s.active = s.order.find((i) => s.players[i].workers) ?? s.order[0];
@@ -90,14 +106,15 @@ function strategyStart(s) {
       s.order.filter((i) => s.players[i].skills.length),
     );
 }
-function queue(s, phase, ids) {
+function queue(s: GameState, phase: Phase, ids: number[]) {
   s.phase = phase;
   s.queue = [...ids];
   advanceQueue(s);
 }
-function advanceQueue(s) {
-  if (s.queue.length) {
-    s.active = s.queue.shift();
+function advanceQueue(s: GameState) {
+  const next = s.queue.shift();
+  if (next !== undefined) {
+    s.active = next;
     return;
   }
   if (s.phase === "scout") strategyStart(s);
@@ -112,7 +129,7 @@ function advanceQueue(s) {
     s.active = s.order[0];
   }
 }
-function nextRound(s) {
+function nextRound(s: GameState) {
   if (s.round === s.rounds) {
     s.phase = "finished";
     return;
@@ -146,8 +163,8 @@ function nextRound(s) {
   );
 }
 
-export function playerView(s, id) {
-  const { seed, rng, pool, players, queue, ...pub } = s;
+export function playerView(s: GameState, id: number): PlayerView {
+  const { seed: _seed, rng: _rng, pool, players, queue: _queue, ...pub } = s;
   const strength = level(players[id], 4);
   return {
     ...pub,
@@ -164,8 +181,8 @@ export function playerView(s, id) {
     })),
   };
 }
-const pass = { type: "pass", label: "パス" };
-export function actions(view) {
+const pass = { type: "pass", label: "パス" } as const;
+export function actions(view: TableState): LegalAction[] {
   const s = view,
     p = s.players[s.active];
   switch (s.phase) {
@@ -173,7 +190,7 @@ export function actions(view) {
       return [
         ...marketOffers(s)
           .filter((o) => o.enabled)
-          .map((o) => ({ type: "reserve", id: o.id, label: o.id })),
+          .map((o) => ({ type: "reserve" as const, id: o.id, label: o.id })),
         pass,
       ];
     case "dealt":
@@ -181,15 +198,15 @@ export function actions(view) {
     case "strategy":
       return [
         ...strategyOffers(s)
-          .filter((o) => o.enabled && !s.rules.includes(o.rule))
-          .map((o) => ({ type: "place", id: o.id, label: o.label })),
+          .filter((o) => o.enabled && (!o.rule || !s.rules.includes(o.rule)))
+          .map((o) => ({ type: "place" as const, id: o.id, label: o.label })),
         pass,
       ];
     case "contract":
       return [
         { type: "contract", id: null, label: "契約しない" },
         ...factions.flatMap((label, id) =>
-          p.influence[id] ? [{ type: "contract", id, label }] : [],
+          p.influence[id] ? [{ type: "contract" as const, id, label }] : [],
         ),
       ];
     case "scout":
@@ -197,7 +214,7 @@ export function actions(view) {
         pass,
         ...p.hand.flatMap((card) =>
           Array.from({ length: level(p, 4) >= 5 ? 2 : 1 }, (_, slot) => ({
-            type: "swap",
+            type: "swap" as const,
             id: card.id,
             slot,
             label: card.id + " ↔ " + (s.pool[slot]?.id ?? "非公開札"),
@@ -205,25 +222,30 @@ export function actions(view) {
         ),
       ];
     case "equip": {
-      let sets = [[]];
+      let sets: Skill[][] = [[]];
       for (const skill of p.skills)
         sets.push(...sets.filter((a) => a.length < slots(p)).map((a) => [...a, skill]));
-      return sets.map((ids) => ({ type: "equip", ids, label: ids.join("・") || "装備なし" }));
+      return sets.map((ids) => ({
+        type: "equip" as const,
+        ids,
+        label: ids.join("・") || "装備なし",
+      }));
     }
     case "match": {
-      const plays = [];
-      for (const play of legalPlays(p.hand, s.match, s.rules)) {
+      const m = matchOf(s);
+      const plays: LegalAction[] = [];
+      for (const play of legalPlays(p.hand, m, s.rules)) {
         const ids = play.cards.map((c) => c.id),
-          base = { type: "play", ids, label: ids.join(" ") };
+          base = { type: "play", ids, label: ids.join(" ") } as const;
         plays.push(base);
-        const skill = play.cards[0].rank;
-        if (play.kind !== "set" || !p.equipped.includes(skill)) continue;
+        const skill = p.equipped.find((id) => id === play.cards[0].rank);
+        if (play.kind !== "set" || !skill) continue;
         if (skill === "7" && p.hand.length > ids.length) {
           for (const c of p.hand.filter((c) => !ids.includes(c.id)))
             plays.push({ ...base, skill, gift: c.id });
         } else plays.push({ ...base, skill });
       }
-      if (s.match.top) plays.push(pass);
+      if (m.top) plays.push(pass);
       return plays;
     }
     case "settlement":
@@ -234,25 +256,33 @@ export function actions(view) {
 }
 
 // Validate against the acting seat's view before applying any accounting or card movement.
-export function transition(state, input, actor = state.active) {
-  if (actor !== state.active || !input) return state;
-  const a = actions(playerView(state, actor)).find(
-    (a) =>
-      a.type === input.type &&
-      a.id === input.id &&
-      a.slot === input.slot &&
-      a.skill === input.skill &&
-      a.gift === input.gift &&
-      JSON.stringify(a.ids) === JSON.stringify(input.ids),
-  );
+export function transition(
+  state: GameState,
+  input: Action | undefined,
+  actor = state.active,
+): GameState {
+  return applyAction(state, input, actor);
+}
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+function applyAction(state: GameState, input: unknown, actor: number): GameState {
+  if (actor !== state.active || !isRecord(input)) return state;
+  const a = actions(playerView(state, actor)).find((candidate) => {
+    const fields: Record<string, unknown> = candidate;
+    return (
+      ["type", "id", "slot", "skill", "gift"].every((k) => fields[k] === input[k]) &&
+      JSON.stringify(fields.ids) === JSON.stringify(input.ids)
+    );
+  });
   if (!a) return state;
   const s = { ...structuredClone({ ...state, log: null }), log: state.log.slice() },
     p = s.players[actor];
   switch (s.phase) {
     case "market": {
       if (a.type === "pass") p.passed = true;
-      else {
-        const o = marketOffers(s).find((o) => o.id === a.id);
+      else if (a.type === "reserve") {
+        const o = marketOffers(s).find((o) => o.id === a.id)!;
         p.reserved.push(o.card);
         p.workers--;
         p.gold -= o.cost;
@@ -279,39 +309,40 @@ export function transition(state, input, actor = state.active) {
       break;
     case "strategy":
       if (a.type === "pass") p.passed = true;
-      else
+      else if (a.type === "place")
         record(
           s,
           actor,
           place(
             s,
-            strategyOffers(s).find((o) => o.id === a.id),
+            strategyOffers(s).find((o) => o.id === a.id)!,
           ),
         );
       placementNext(s);
       break;
     case "contract":
+      if (a.type !== "contract") return state;
       p.contract = a.id;
-      p.level = p.influence[a.id] || 0;
-      record(s, actor, "主契約 " + (factions[a.id] ?? "なし"));
+      p.level = a.id === null ? 0 : p.influence[a.id];
+      record(s, actor, "主契約 " + (a.id === null ? "なし" : factions[a.id]));
       advanceQueue(s);
       break;
     case "equip":
+      if (a.type !== "equip") return state;
       p.equipped = a.ids.slice();
       advanceQueue(s);
       break;
     case "match": {
-      const play =
-        a.type === "play"
-          ? legalPlays(p.hand, s.match, s.rules).find(
-              (play) => play.cards.map((c) => c.id).join() === a.ids.join(),
-            )
-          : null;
-      record(s, actor, resolvePlay(s, play, a.skill, a.gift));
-      if (s.phase === "settlement")
-        s.receipts.forEach((r) =>
-          record(s, r.id, "順位賞金 +" + r.base + "G・連敗ボーナス +" + r.bonus + "G"),
-        );
+      if (a.type === "play") {
+        const play = legalPlays(p.hand, matchOf(s), s.rules).find(
+          (play) => play.cards.map((c) => c.id).join() === a.ids.join(),
+        )!;
+        record(s, actor, resolvePlay(s, play, a.skill, a.gift));
+      } else {
+        record(s, actor, resolvePlay(s, null));
+      }
+      for (const r of s.receipts)
+        record(s, r.id, "順位賞金 +" + r.base + "G・連敗ボーナス +" + r.bonus + "G");
       break;
     }
     case "settlement":
@@ -321,7 +352,7 @@ export function transition(state, input, actor = state.active) {
   return s;
 }
 
-export function cpuAction(s) {
+export function cpuAction(s: TableState): Action | undefined {
   const opts = actions(s),
     p = s.players[s.active];
   if (s.phase === "market") {
@@ -346,7 +377,10 @@ export function cpuAction(s) {
     ];
     if (s.round > 4) preferences.unshift("fvp" + f + "-3", "fvp" + f + "-2", "vp2", "vp1", "vp0");
     if (p.investments && s.round % 3 === 1) preferences.unshift("worker");
-    return preferences.map((id) => opts.find((a) => a.id === id)).find(Boolean) ?? pass;
+    return (
+      preferences.map((id) => opts.find((a) => a.type === "place" && a.id === id)).find(Boolean) ??
+      pass
+    );
   }
   if (s.phase === "match") {
     const moves = opts.filter((a) => a.type === "play");
@@ -356,16 +390,20 @@ export function cpuAction(s) {
     return moves[0] ?? pass;
   }
   if (s.phase === "contract")
-    return opts.slice().sort((a, b) => (p.influence[b.id] || 0) - (p.influence[a.id] || 0))[0];
+    return opts
+      .filter((a) => a.type === "contract")
+      .sort(
+        (a, b) => (b.id === null ? 0 : p.influence[b.id]) - (a.id === null ? 0 : p.influence[a.id]),
+      )[0];
   if (s.phase === "equip") return opts.at(-1);
   if (s.phase === "scout") return opts.find((a) => a.type === "swap") ?? pass;
   return opts[0];
 }
-export function humanAction(state, a) {
+export function humanAction(state: GameState, a: unknown) {
   if (state.active !== 0) return state;
-  return advanceCPU(transition(state, a, 0));
+  return advanceCPU(applyAction(state, a, 0));
 }
-export function advanceCPU(state) {
+export function advanceCPU(state: GameState): GameState {
   let s = state;
   while (s.active !== 0 && s.phase !== "finished")
     s = transition(s, cpuAction(playerView(s, s.active)));

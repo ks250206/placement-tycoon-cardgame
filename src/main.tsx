@@ -1,18 +1,19 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import type { Action } from "./model.ts";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { newGame, actions, playerView, cpuAction, transition } from "./game.js";
-import BoardTable from "./BoardTable.jsx";
+import { newGame, actions, playerView, cpuAction, transition } from "./game.ts";
+import BoardTable from "./BoardTable.tsx";
 import "./style.css";
 
 function App() {
   const [game, setGame] = useState(() => newGame()),
     [fast, setFast] = useState(false);
-  const [history, setHistory] = useState([]),
+  const [history, setHistory] = useState<Action[]>([]),
     [paused, setPaused] = useState(false),
     [ready, setReady] = useState(false);
   const view = useMemo(() => playerView(game, 0), [game]);
   const options = useMemo(() => (game.active === 0 ? actions(view) : []), [game, view]);
-  const phaseSince = useRef({ key: null, time: 0 });
+  const phaseSince = useRef({ key: "", time: 0 });
   useEffect(() => {
     if (!ready) return;
     const key = game.round + "/" + game.phase;
@@ -31,7 +32,7 @@ function App() {
     );
     return () => clearTimeout(timer);
   }, [game, paused, fast, ready]);
-  function choose(a) {
+  function choose(a: Action) {
     const next = transition(game, a, 0);
     if (next !== game) {
       setHistory((h) => [...h, a]);
@@ -67,4 +68,6 @@ function App() {
     />
   );
 }
-createRoot(document.getElementById("root")).render(<App />);
+const root = document.getElementById("root");
+if (!root) throw Error("ゲームの表示先がありません");
+createRoot(root).render(<App />);

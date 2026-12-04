@@ -1,13 +1,27 @@
-import { ranks } from "./market.js";
-import { skills, prizes } from "./economy.js";
+import type {
+  Card,
+  GameState,
+  Match,
+  Play,
+  Rule,
+  Skill,
+  TableEffect,
+  TableState,
+} from "./model.ts";
+import { ranks } from "./market.ts";
+import { skills, prizes } from "./economy.ts";
 
-const key = (card) => ranks.indexOf(card.rank);
-const signature = (cards) =>
+const key = (card: Card) => (card.rank === "JK" ? -1 : ranks.indexOf(card.rank));
+const signature = (cards: Card[]) =>
   cards
     .map((c) => c.suit)
     .sort()
     .join("");
-export function matchStart(s) {
+export function matchOf(s: Pick<TableState, "match">): Match {
+  if (!s.match) throw Error("対局が始まっていません");
+  return s.match;
+}
+export function matchStart(s: GameState): void {
   s.match = {
     top: null,
     last: null,
@@ -25,12 +39,12 @@ export function matchStart(s) {
   s.active = s.order[0];
 }
 // Previous plays already live in discard. Keep only a boundary for the current trick.
-export function trickCards(m) {
+export function trickCards(m: Match | null): Card[] {
   if (!m?.top) return [];
   return [...m.discard.slice(m.trickStart ?? m.discard.length), ...m.top.cards];
 }
-export function tableEffects(m, rules, cards, kind) {
-  const effects = [];
+export function tableEffects(m: Match, rules: Rule[], cards: Card[], kind: Play["kind"]) {
+  const effects: TableEffect[] = [];
   if (cards[0].id === "♠3" && m.top?.cards[0].rank === "JK") effects.push("counter");
   if (kind === "set" && cards.length === 4 && rules.includes("revolution"))
     effects.push("revolution");
@@ -38,15 +52,15 @@ export function tableEffects(m, rules, cards, kind) {
     effects.push("lock");
   return effects;
 }
-function combinations(group) {
-  let sets = [[]];
+function combinations(group: Card[]) {
+  let sets: Card[][] = [[]];
   for (const card of group) sets = sets.concat(sets.map((set) => [...set, card]));
   return sets.slice(1);
 }
-export function legalPlays(hand, m, rules) {
+export function legalPlays(hand: Card[], m: Match, rules: Rule[]) {
   const groups = Map.groupBy(hand, (c) => (c.rank === "JK" ? c.id : c.rank));
-  const choices = [];
-  function consider(cards, kind) {
+  const choices: Play[] = [];
+  function consider(cards: Card[], kind: Play["kind"]) {
     const first = cards[0],
       rank = key(first),
       top = m.top;
@@ -79,11 +93,13 @@ export function legalPlays(hand, m, rules) {
     }
   return choices;
 }
-function seats(s, from) {
-  return Array.from({ length: 4 }, (_, i) => (from + (i + 1) * s.match.direction + 8) % 4);
+function seats(s: GameState, from: number) {
+  const { direction } = matchOf(s);
+  return Array.from({ length: 4 }, (_, i) => (from + (i + 1) * direction + 8) % 4);
 }
-function clearTable(s) {
-  const m = s.match;
+function clearTable(s: GameState) {
+  const m = matchOf(s);
+  if (!m.top || m.last === null) throw Error("流す場札がありません");
   m.discard.push(...m.top.cards);
   m.trickStart = m.discard.length;
   m.top = null;
@@ -92,10 +108,10 @@ function clearTable(s) {
   m.passed = [];
   s.active = s.players[m.last].hand.length
     ? m.last
-    : seats(s, m.last).find((i) => s.players[i].hand.length);
+    : seats(s, m.last).find((i) => s.players[i].hand.length)!;
 }
-function settle(s) {
-  const m = s.match;
+function settle(s: GameState) {
+  const m = matchOf(s);
   m.ranking.push(s.players.findIndex((p) => p.hand.length));
   s.receipts = m.ranking.map((id, rank) => {
     const p = s.players[id];
@@ -107,8 +123,8 @@ function settle(s) {
   s.phase = "settlement";
   s.active = 0;
 }
-export function resolvePlay(s, play, skill, gift) {
-  const m = s.match,
+export function resolvePlay(s: GameState, play: Play | null, skill?: Skill, gift?: string) {
+  const m = matchOf(s),
     id = s.active,
     p = s.players[id],
     previous = m.top;
@@ -126,7 +142,7 @@ export function resolvePlay(s, play, skill, gift) {
     if (skill === "9") m.direction *= -1;
     if (skill === "7" && gift) {
       const index = p.hand.findIndex((c) => c.id === gift);
-      s.players[seats(s, id).find((i) => i !== id && s.players[i].hand.length)].hand.push(
+      s.players[seats(s, id).find((i) => i !== id && s.players[i].hand.length)!].hand.push(
         ...p.hand.splice(index, 1),
       );
     }

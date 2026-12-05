@@ -1,4 +1,4 @@
-import type { Action, Card, GameState, Skill } from "../src/model.ts";
+import type { Action, Card, GameState, Rank, Skill } from "../src/model.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -89,7 +89,7 @@ await test("共有と個人の割引下限、装備枠の変化、所有スキ�
   assert.ok(s.rules.includes("revolution"));
   matchStart(s);
   assert.equal(matchOf(s).revolution, false);
-  p.skills = ["8", "J", "7", "5"];
+  p.skills = ["8", "7", "10", "Q"];
   p.contract = 3;
   assert.equal(slots(p), 4);
   p.contract = null;
@@ -101,15 +101,15 @@ function table(hands: string[][]) {
   const s = strategy();
   s.players.forEach((p, i) => {
     p.hand = hands[i].map(card);
-    p.equipped = ["8", "J", "7", "5", "9"];
+    p.equipped = ["8", "7", "10", "Q"];
   });
   s.rules = ["lock", "run", "revolution"];
   matchStart(s);
   return s;
 }
-const play = (s: GameState, ids: string[], skill?: Skill, gift?: string) =>
-  transition(s, { type: "play", ids, skill, gift });
-await test("革命・11バック・8切りは独立。階段ではスキルを使えない", () => {
+const play = (s: GameState, ids: string[], skill?: Skill, chosen?: string[], call?: Rank) =>
+  transition(s, { type: "play", ids, skill, chosen, call });
+await test("革命・11バック・8切りは独立。Jの組は誰でも11バック。階段ではスキルを使えない", () => {
   let s = table([
     ["♠6", "♥6", "♣6", "♦6", "♠J", "♠8"],
     ["♠7", "♥7", "♦7", "♣7", "♥8"],
@@ -119,8 +119,10 @@ await test("革命・11バック・8切りは独立。階段ではスキルを�
   s = play(s, ["♠6", "♥6", "♣6", "♦6"]);
   assert.equal(matchOf(s).revolution, true);
   for (let n = 0; n < 3; n++) s = transition(s, { type: "pass" });
-  s = play(s, ["♠J"], "J");
+  // No skill is needed: any set of Js turns the order for the rest of the trick.
+  s = play(s, ["♠J"]);
   assert.equal(matchOf(s).back, true);
+  assert.deepEqual(matchOf(s).lastEffects, ["back"]);
   // A cut on an empty table can end a player's hand.
   s = table([["♠8"], ["♦4"], ["♦5"], ["♦6"]]);
   matchOf(s).revolution = true;
@@ -151,19 +153,47 @@ await test("ジョーカーと♠3、逆順・縛り中も特別応答を許可"
   assert.equal(s.active, 2);
   assert.equal(matchOf(s).top, null);
 });
-await test("7渡しで上がる、9リバースで上がる、5スキップで場を流す", () => {
-  let s = table([["♠7", "♥4"], ["♥6"], ["♦7"], ["♦8"]]);
-  s = play(s, ["♠7"], "7", "♥4");
-  assert.equal(s.players[1].hand.length, 2);
-  assert.deepEqual(matchOf(s).ranking, [0]);
-  s = table([["♠9"], ["♥6"], ["♦7"], ["♦8"]]);
-  s = play(s, ["♠9"], "9");
-  assert.equal(s.active, 3);
-  s = table([["♠5", "♠3"], ["♥6"], [], []]);
-  matchOf(s).ranking = [2, 3];
-  s = play(s, ["♠5"], "5");
-  assert.equal(s.active, 0);
-  assert.equal(matchOf(s).top, null);
+await test("7渡しと10捨ては出した枚数だけ渡す・捨てる。Qボンバーは全員が指名の数字を捨てる", () => {
+  let s = table([["♠7", "♥7", "♥4", "♦5", "♣9"], ["♥6"], ["♦8"], ["♦9"]]);
+  // A pair of 7s hands over two cards, chosen from the rest of the hand.
+  const pass = actions(s).filter((a) => a.type === "play" && a.skill === "7" && a.ids.length === 2);
+  assert.equal(pass.length, 3);
+  assert.ok(pass.every((a) => a.type === "play" && a.chosen?.length === 2));
+  s = play(s, ["♠7", "♥7"], "7", ["♥4", "♦5"]);
+  assert.deepEqual(
+    s.players[1].hand.map((c) => c.id),
+    ["♥6", "♥4", "♦5"],
+  );
+  assert.deepEqual(
+    s.players[0].hand.map((c) => c.id),
+    ["♣9"],
+  );
+  // With nothing left to hand over, the last 7 is an ordinary play.
+  s = table([["♠7"], ["♥6"], ["♦8"], ["♦9"]]);
+  assert.ok(actions(s).every((a) => a.type !== "play" || !a.skill));
+  // A pair of 10s throws away two cards; they leave the trick shown on the table.
+  s = table([["♠10", "♥10", "♥4", "♦5", "♣9"], ["♥6"], ["♦8"], ["♦9"]]);
+  s = play(s, ["♠10", "♥10"], "10", ["♥4", "♦5"]);
+  assert.deepEqual(
+    s.players[0].hand.map((c) => c.id),
+    ["♣9"],
+  );
+  assert.deepEqual(
+    trickCards(matchOf(s)).map((c) => c.id),
+    ["♠10", "♥10"],
+  );
+  assert.ok(matchOf(s).discard.some((c) => c.id === "♥4"));
+  // A Q bomber calls a rank still in the hand; every player throws that rank away.
+  s = table([["♠Q", "♥4", "♠4", "♣9"], ["♦4", "♥6"], ["♣4"], ["♦9"]]);
+  const calls = actions(s).flatMap((a) => (a.type === "play" && a.skill === "Q" ? [a.call] : []));
+  assert.deepEqual(calls, ["4", "9"]);
+  s = play(s, ["♠Q"], "Q", undefined, "4");
+  assert.deepEqual(
+    s.players.map((p) => p.hand.map((c) => c.id)),
+    [["♣9"], ["♥6"], [], ["♦9"]],
+  );
+  // Seat 2 lost its last card to the bomber and finishes first.
+  assert.deepEqual(matchOf(s).ranking, [2]);
 });
 await test("ペアの縛りはスート順に依存しない", () => {
   let s = table([["♥4", "♠4", "♣4"], ["♠5", "♥5", "♦5"], ["♥6", "♠6", "♦6"], ["♦8"]]);
@@ -212,7 +242,7 @@ await test("4人15試合を合法手だけで完走し、毎手54枚を保存、
     }
     if (next.phase === "settlement" && s.phase === "match") {
       next.receipts.forEach(({ id, base, bonus }, rank) => {
-        assert.equal(base, [20, 12, 10, 8][rank]);
+        assert.equal(base, s.contest.prizes[rank]);
         assert.equal(bonus, rank ? Math.min(8, 2 * (s.players[id].streak + 1)) : 0);
         assert.equal(next.players[id].vp, s.players[id].vp);
       });
@@ -268,14 +298,15 @@ await test("場札は提出順に積み、パスでは残り、場流れと8切�
 await test("発光は装備と合法手・選択中の組に一致し、相手の手番や階段に個人技能が漏れない", () => {
   let s = table([["♥8", "♠8", "♠7", "♠9", "♣J"], ["♦3"], ["♦4"], ["♦6"]]);
   const p = s.players[0];
-  p.skills = ["8", "J"];
+  p.skills = ["8", "Q"];
   p.equipped = ["8"];
   const hint = (selection: string[] = []) => {
     const v = playerView(s, 0);
     return effectHints(v, actions(v), selection);
   };
   assert.deepEqual(hint().get("♥8"), ["8切り"]);
-  assert(!hint().has("♣J"));
+  // 11 back needs no skill: every set of Js starts it.
+  assert.deepEqual(hint().get("♣J"), ["11バック"]);
   assert.equal(hint(["♠7", "♠8", "♠9"]).size, 0);
   matchOf(s).top = { kind: "set", rank: 6, cards: [card("♥9")] };
   assert(!hint().has("♥8"));
@@ -285,13 +316,13 @@ await test("発光は装備と合法手・選択中の組に一致し、相手�
   assert(!hint().has("♥8"));
   s.active = 1;
   assert.equal(hint().size, 0);
-  s.players[1].skills = ["7", "9"];
-  s.players[1].equipped = ["9"];
+  s.players[1].skills = ["7", "10"];
+  s.players[1].equipped = ["10"];
   const view = playerView(s, 0);
-  assert.deepEqual(seatInfo(view, 1).equipped, ["9リバース"]);
+  assert.deepEqual(seatInfo(view, 1).equipped, ["10捨て"]);
   assert.deepEqual(view.players[1].hand, []);
 });
-await test("♠3返しと4枚革命も予告し、7渡しは渡す札がある場合だけ明示する", () => {
+await test("♠3返し・4枚革命・11バックも予告し、7渡しは渡す札がある場合だけ明示する", () => {
   const s = table([["♠3", "♣3", "♥3", "♦3", "♠7", "♥8"], ["♦4"], ["♠6"], ["♦6"]]);
   const opts = () => actions(playerView(s, 0));
   const hints = (ids: string[]) => effectHints(playerView(s, 0), opts(), ids);
@@ -300,8 +331,10 @@ await test("♠3返しと4枚革命も予告し、7渡しは渡す札がある�
   assert.deepEqual(hints([]).get("♠3"), ["♠3返し"]);
   matchOf(s).top = null;
   assert(
-    controls(s, opts(), ["♠7"], false).some((b) => "ui" in b.command && b.command.ui === "gift"),
+    controls(s, opts(), ["♠7"], null).some((b) => "ui" in b.command && b.command.ui === "skill"),
   );
+  s.players[0].hand.push(card("♣J"));
+  assert.deepEqual(hints(["♣J"]).get("♣J"), ["11バック"]);
   s.players[0].hand = [card("♠7")];
   assert(!hints([]).has("♠7"));
   assert.deepEqual(
@@ -341,4 +374,52 @@ await test("最終ラウンドの得点マスは試合後に開き、最終試�
     s = transition(s, { type: "pass" });
   }
   assert.equal(s.phase, "finished");
+});
+
+await test("共有ルールを買った人がその試合の親になり、革命派の影響力が1上がる", () => {
+  let s = strategy();
+  s.order = [2, 0, 1, 3];
+  s.active = 0;
+  s = place(s, "lock");
+  assert.equal(s.lead, 0);
+  assert.equal(s.players[0].influence[1], 1);
+  // A later rule purchase takes the lead.
+  s.active = 3;
+  s = place(s, "run");
+  assert.equal(s.lead, 3);
+  matchStart(s);
+  assert.equal(s.active, 3);
+});
+
+await test("派閥支援はその場で2Gが戻り、外交は戻らない", () => {
+  let s = strategy();
+  s = place(s, "support0");
+  assert.equal(s.players[0].gold, 100 - 4 + 2);
+  s.active = 0;
+  s = place(s, "diplomacy1");
+  assert.equal(s.players[0].gold, 98 - 7);
+});
+
+await test("試合カードは毎ラウンド1枚公開され、段階ごとに賞金が上がり、1位に影響力を与える札もある", () => {
+  const s = newGame(3);
+  assert.equal(s.contests.length, 14);
+  assert.ok(s.contest.prizes.length === 4);
+  assert.equal(Object.hasOwn(playerView(s, 0), "contests"), false);
+  const cards = [s.contest, ...s.contests];
+  const best = (from: number, to: number) =>
+    Math.max(...cards.slice(from, to).map((c) => c.prizes[0]));
+  assert.ok(best(0, 5) < best(10, 15));
+  // A contest naming a faction gives its winner one influence there.
+  const t = strategy();
+  t.contest = { name: "王党派の茶会", prizes: [16, 12, 10, 8], faction: 0 };
+  t.players.forEach((p, i) => (p.hand = i === 3 ? [card("♦5")] : []));
+  matchStart(t);
+  const m = matchOf(t);
+  m.ranking = [1, 0, 2];
+  t.phase = "match";
+  t.active = 3;
+  const after = transition(t, { type: "play", ids: ["♦5"] });
+  assert.equal(after.phase, "settlement");
+  assert.equal(after.players[1].influence[0], 1);
+  assert.equal(after.players[1].gold, 100 + 16);
 });

@@ -20,6 +20,8 @@ export type Command =
   | { ui: "inspect"; id: string }
   // Choose a market card, then the hand card that goes back into the deck for it.
   | { ui: "buy"; id: string }
+  // Play the selected set with a skill that first needs cards or a rank chosen from the hand.
+  | { ui: "skill"; skill: Skill }
   | {
       ui:
         | "close"
@@ -27,8 +29,7 @@ export type Command =
         | "flat"
         | "zoom"
         | "clear"
-        | "gift"
-        | "cancelGift"
+        | "cancelSkill"
         | "cancelBuy"
         | "save"
         | "start"
@@ -49,13 +50,14 @@ export interface BoardModel {
   fast: boolean;
   sound: boolean;
   selected: string[];
-  gift: boolean;
+  // A 7 pass or 10 discard waiting for its cards, or a Q bomber for its rank.
+  choice: { skill: Skill; need: number; chosen: string[] } | null;
   buying: string | null;
   inspected: string | null;
   options: LegalAction[];
   buttons: Button[];
   effects: Map<string, string[]>;
-  gifts: PlayAction[];
+  variants: PlayAction[];
   swaps: (Action & { type: "reserve" })[];
 }
 export interface ClearingTrick {

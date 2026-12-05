@@ -54,7 +54,7 @@ await test("返すときはペアを崩さず最も弱い札で返し、勝ち�
   assert.deepEqual(ids(decide(s)), ["♣4"]);
 });
 
-await test("7渡しでは組にならない最も弱い札を渡す", () => {
+await test("7渡し・10捨てでは組にならない最も弱い札を手放し、Qボンバーは弱い単独札の数字を指名する", () => {
   let s = table([["♠7", "♣4", "♦Q", "♥Q", "♠K"], ["♣5", "♦3"], ["♣9"], ["♥8"]], ["7"]);
   s.active = 1;
   s = transition(s, { type: "play", ids: ["♣5"] });
@@ -63,7 +63,23 @@ await test("7渡しでは組にならない最も弱い札を渡す", () => {
   assert.ok(a?.type === "play");
   assert.deepEqual(a.ids, ["♠7"]);
   assert.equal(a.skill, "7");
-  assert.equal(a.gift, "♣4");
+  assert.deepEqual(a.chosen, ["♣4"]);
+  // A pair of 10s throws away the two loose low cards, not the pair of queens.
+  let t = table(
+    [["♠10", "♥10", "♣3", "♦Q", "♥Q", "♠4", "♠K"], ["♣5", "♦9"], ["♣9"], ["♥8"]],
+    ["10"],
+  );
+  t.active = 1;
+  t = transition(t, { type: "play", ids: ["♦9", "♣9"].slice(0, 1) });
+  t.active = 0;
+  const b = decide(t);
+  assert.ok(b?.type === "play");
+  if (b.skill === "10") assert.deepEqual(b.chosen?.slice().sort(), ["♠4", "♣3"].sort());
+  // Leading a Q, the bomber calls the rank of the weak loose cards in hand.
+  const u = table([["♠Q", "♣3", "♦3", "♠K", "♦K"], ["♣5", "♦9", "♥9"], ["♣9"], ["♥8"]], ["Q"]);
+  const c = decide(u);
+  assert.ok(c?.type === "play");
+  if (c.skill === "Q") assert.equal(c.call, "3");
 });
 
 await test("手札が弱いときだけ4枚出しで革命を起こす", () => {
@@ -112,6 +128,7 @@ await test("最終盤は手持ちの金で最も多くの点を取る組み合�
   t.round = 5;
   t.players[0].influence = [3, 3, 0, 3, 0];
   t.players[0].investments = 3;
+  t.players[0].skills = ["8", "7"];
   assert.deepEqual(decide(t), { type: "place", id: "vp0" });
 });
 
@@ -131,6 +148,7 @@ function marketTable(hand: string[], round = 1) {
   s.players.forEach((p, i) => (p.hand = i ? rest.splice(0, 9) : mine));
   s.pool = rest;
   s.stock = cards.filter((c) => rest.includes(c)).map((c) => c.id);
+  s.contest = { name: "定例会", prizes: [20, 12, 10, 8] };
   return s;
 }
 await test("見えている手札と組になる札を買い、組にならない最も弱い札を山へ戻す", () => {
@@ -156,23 +174,24 @@ await test("最終ラウンドの戦略配置では、最後の賞金で得点�
   assert.deepEqual(decide(s), { type: "pass" });
 });
 
-await test("8切りは、ほかに持っている人が1人以下のときに買う", () => {
+await test("8切りはほかに持っている人が1人以下のときに買い、続けて7渡しを買う", () => {
   const s = strategyTable(2);
   s.players[0].gold = 30;
   s.players[0].investments = 3;
   assert.deepEqual(decide(s), { type: "place", id: "skill8" });
   s.players[1].skills = ["8"];
   s.players[2].skills = ["8"];
-  assert.notDeepEqual(decide(s), { type: "place", id: "skill8" });
+  assert.deepEqual(decide(s), { type: "place", id: "skill7" });
 });
 
 await test("第1ラウンドの CPU は別々の派閥を支援し、ライバルが手をつけた派閥を避ける", () => {
   let s = strategyTable(1);
-  // Investments and the 8 cut are already bought, so the first placements go to factions.
+  // Investments, the 8 cut and the 7 pass are already bought, so the first placements go to
+  // factions.
   s.players.forEach((p) => {
     p.gold = 30;
     p.investments = 3;
-    p.skills = ["8"];
+    p.skills = ["8", "7"];
   });
   const chosen: number[] = [];
   for (const seat of [1, 2, 3]) {

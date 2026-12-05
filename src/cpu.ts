@@ -1,7 +1,7 @@
 import type { Action, Card, LegalAction, Player, Skill, TableState } from "./model.ts";
 import { actions } from "./game.ts";
 import { cards, ranks, suits } from "./market.ts";
-import { marketOffers, prizes, strategyOffers, type StrategyOffer } from "./economy.ts";
+import { marketOffers, strategyOffers, type StrategyOffer } from "./economy.ts";
 import { matchOf } from "./match.ts";
 
 // Values chosen by seat-rotated simulation against the earlier CPU and fixed strategies.
@@ -225,7 +225,9 @@ function match(s: TableState, opts: LegalAction[]): Action {
       t.eight &&
       cs[0].rank === "8" &&
       opts.some((o) => o.type === "play" && o.skill === "8" && sameIds(o.ids, a.ids));
-    const wins = cut || !answerable(g, { ...t, reversed: m.revolution !== m.back });
+    // A set of Js turns the order over for the rest of the trick, so it holds no trick.
+    const back = a.ids.length && cs[0].rank === "J";
+    const wins = cut || (!back && !answerable(g, { ...t, reversed: m.revolution !== m.back }));
     const restGroups = partition(rest, t);
     const restLoose = restGroups.filter(loose).length;
     const isControlGroup =
@@ -279,33 +281,35 @@ function withSkill(
   );
   if (!variants.length) return base;
   const skill = variants[0].skill!;
-  if (skill === "8" || skill === "5") return variants[0];
-  if (skill === "7") {
-    const rest = p.hand.filter((c) => !base.ids.includes(c.id));
-    const groups = partition(rest, t);
-    const pick = rest
-      .map((c) => ({
-        c,
-        score:
-          power(c, m.revolution) +
-          ((groups.find((g) => g.cards.some((x) => x.id === c.id))?.cards.length ?? 1) > 1
-            ? 30
-            : 0),
-      }))
-      .sort((a, b) => a.score - b.score)[0];
-    return variants.find((a) => a.gift === pick?.c.id) ?? base;
+  if (skill === "8") return variants[0];
+  const rest = p.hand.filter((c) => !base.ids.includes(c.id));
+  const groups = partition(rest, t);
+  const inSet = (c: Card) =>
+    (groups.find((g) => g.cards.some((x) => x.id === c.id))?.cards.length ?? 1) > 1;
+  // How much a card is worth keeping: strong cards and members of sets most.
+  const keep = (c: Card) => power(c, m.revolution) + (inSet(c) ? 30 : 0);
+  if (skill === "7" || skill === "10") {
+    // Hand over or throw away the cards least worth keeping.
+    const cost = (a: { chosen?: string[] }) =>
+      rest.filter((c) => a.chosen?.includes(c.id)).reduce((sum, c) => sum + keep(c), 0);
+    return variants.slice().sort((a, b) => cost(a) - cost(b))[0];
   }
-  if (skill === "9") {
-    const n = s.players.length;
-    const near = (dir: number) => {
-      for (let i = 1; i < n; i++) {
-        const q = s.players[(s.active + dir * i + n * 4) % n];
-        const count = (q as { count?: number }).count ?? q.hand.length;
-        if (count > 0) return count;
-      }
-      return 99;
-    };
-    return near(m.direction) < near(-m.direction) ? variants[0] : base;
+  if (skill === "Q") {
+    // Call the rank that empties the most weak cards from this hand and the fewest from rivals.
+    // Rivals hold the unseen cards of a rank in proportion to their share of the unseen cards.
+    const rivals = s.players.reduce(
+      (sum, q, i) =>
+        i === s.active ? sum : sum + ((q as { count?: number }).count ?? q.hand.length),
+      0,
+    );
+    const share = rivals / Math.max(1, t.unseen.length);
+    const score = (rank: string) =>
+      rest
+        .filter((c) => c.rank === rank && !inSet(c))
+        .reduce((sum, c) => sum + 1 + (12 - power(c, m.revolution)) / 12, 0) -
+      0.5 * share * t.unseen.filter((c) => c.rank === rank).length;
+    const best = variants.slice().sort((a, b) => score(b.call!) - score(a.call!))[0];
+    return score(best.call!) > 0.5 ? best : base;
   }
   return base;
 }
@@ -355,7 +359,7 @@ function scout(s: TableState, opts: LegalAction[]): Action {
 
 function equip(s: TableState, opts: LegalAction[]): Action {
   const p = s.players[s.active];
-  const weight: Record<Skill, number> = { "8": 5, "5": 3, "7": 3, "9": 1, J: 0.5 };
+  const weight: Record<Skill, number> = { "8": 5, "7": 3, "10": 3, Q: 2 };
   const value = (ids: Skill[]) =>
     ids.reduce((sum, id) => sum + weight[id] * (1 + p.hand.filter((c) => c.rank === id).length), 0);
   return opts
@@ -385,6 +389,7 @@ function market(s: TableState, opts: LegalAction[]): Action {
   if (p.workers <= keepWorkers) return pass;
   const count = (rank: string) => p.hand.filter((c) => c.rank === rank).length;
   const worth = (c: Card) => (c.rank === "JK" ? jokerWeight : rankWeight[key(c)]);
+  const prizes = s.contest.prizes;
   const win = prizes[0] - (prizes[1] + prizes[2] + prizes[3]) / 3 + leadValue;
   const offers = new Map(marketOffers(s).map((o) => [o.id, o]));
   let best: { a: Action; net: number } | null = null;
@@ -434,6 +439,9 @@ function strategy(s: TableState, opts: LegalAction[]): Action {
     const cut = find("skill8");
     const rivals = s.players.filter((q, i) => i !== s.active && q.skills.includes("8")).length;
     if (cut && left >= 4 && rivals <= 1) return choose(cut);
+    // The 7 pass, handing over one card for each 7, pays back over the rounds left.
+    const relay = find("skill7");
+    if (relay && left >= 4) return choose(relay);
     for (const f of factionTargets(s, p)) {
       if (p.influence[f] >= factionInfluence) continue;
       const o = find("support" + f) ?? find("diplomacy" + f);

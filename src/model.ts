@@ -2,9 +2,10 @@ import type { ranks, suits } from "./market.ts";
 
 export type Rank = (typeof ranks)[number];
 export type Suit = (typeof suits)[number];
-export type Skill = "5" | "7" | "8" | "9" | "J";
+export type Skill = "7" | "8" | "10" | "Q";
 export type Rule = "run" | "lock" | "revolution";
-export type TableEffect = "counter" | "lock" | "revolution";
+// "back" is the 11 back every set of Js starts, for the rest of the trick.
+export type TableEffect = "counter" | "lock" | "revolution" | "back";
 export type Phase =
   | "market"
   | "contract"
@@ -37,7 +38,6 @@ export interface Match {
   lock: string | null;
   back: boolean;
   revolution: boolean;
-  direction: number;
   ranking: number[];
   discard: Card[];
   trickStart: number;
@@ -76,21 +76,41 @@ export interface TableState {
   receipts: { id: number; base: number; bonus: number }[];
   // Cards the market still sells: those left in the deck after the opening deal.
   stock: string[];
+  // The contest card this round's match plays for.
+  contest: Contest;
+  // Whoever last bought a shared rule this round leads the match.
+  lead: number | null;
   players: Player[];
   pool: (Card | null)[];
   match: Match | null;
+}
+export interface Contest {
+  name: string;
+  prizes: number[];
+  // The match winner also gains one influence with this faction.
+  faction?: number;
 }
 export interface GameState extends TableState {
   seed: number;
   rng: number;
   queue: number[];
   pool: Card[];
+  // The contest cards still to come, face down.
+  contests: Contest[];
 }
 export interface PlayerView extends TableState {
   players: (Player & { count: number })[];
 }
 
-export type PlayAction = { type: "play"; ids: string[]; skill?: Skill; gift?: string };
+// A 7 pass hands over, and a 10 discard throws away, one chosen card for each card played.
+// A Q bomber calls a rank that every player throws away.
+export type PlayAction = {
+  type: "play";
+  ids: string[];
+  skill?: Skill;
+  chosen?: string[];
+  call?: Rank;
+};
 export type Action = (
   | { type: "pass" | "continue" }
   | { type: "place"; id: string }

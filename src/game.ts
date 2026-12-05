@@ -8,9 +8,10 @@ import type {
   Skill,
   TableState,
 } from "./model.ts";
-import { dealOpening, dealRest, wares } from "./market.ts";
+import { dealOpening, dealRest, ranks, wares } from "./market.ts";
 import { factions, rules, level, slots, marketOffers, strategyOffers, place } from "./economy.ts";
 import { legalPlays, matchStart, matchOf, resolvePlay } from "./match.ts";
+import { contestDeck } from "./contests.ts";
 import { cpuAction } from "./cpu.ts";
 
 export { cpuAction };
@@ -42,6 +43,9 @@ export function newGame(
     log: [],
     receipts: [],
     stock: [],
+    contest: { name: "", prizes: [] },
+    contests: [],
+    lead: null,
     players: ["あなた", "CPU 1", "CPU 2", "CPU 3"].map((name) => ({
       name,
       gold: 12,
@@ -67,6 +71,8 @@ export function newGame(
     [s.order[i], s.order[j]] = [s.order[j], s.order[i]];
   }
   s.active = s.order[0];
+  s.contests = contestDeck(rounds, () => random(s));
+  s.contest = s.contests.shift()!;
   dealOpening(s, () => random(s));
   return s;
 }
@@ -149,6 +155,8 @@ function nextRound(s: GameState) {
     return;
   }
   s.round++;
+  s.contest = s.contests.shift()!;
+  s.lead = null;
   s.order = s.receipts.map((r) => r.id);
   s.shared = factions.map((_, f) => s.players.reduce((n, p) => n + p.influence[f], 0) >= 6);
   s.rules = [...s.initialRules];
@@ -178,7 +186,7 @@ function nextRound(s: GameState) {
 }
 
 export function playerView(s: GameState, id: number): PlayerView {
-  const { seed: _seed, rng: _rng, pool, players, queue: _queue, ...pub } = s;
+  const { seed: _seed, rng: _rng, pool, players, queue: _queue, contests: _contests, ...pub } = s;
   const strength = level(players[id], 4);
   return {
     ...pub,
@@ -197,6 +205,11 @@ export function playerView(s: GameState, id: number): PlayerView {
   };
 }
 const pass = { type: "pass", label: "パス" } as const;
+// Every way to pick k of the ids, keeping their order.
+function choose(ids: string[], k: number): string[][] {
+  if (k === 0) return [[]];
+  return ids.flatMap((id, i) => choose(ids.slice(i + 1), k - 1).map((rest) => [id, ...rest]));
+}
 export function actions(view: TableState): LegalAction[] {
   const s = view,
     p = s.players[s.active];
@@ -265,9 +278,15 @@ export function actions(view: TableState): LegalAction[] {
         plays.push(base);
         const skill = p.equipped.find((id) => id === play.cards[0].rank);
         if (play.kind !== "set" || !skill) continue;
-        if (skill === "7" && p.hand.length > ids.length) {
-          for (const c of p.hand.filter((c) => !ids.includes(c.id)))
-            plays.push({ ...base, skill, gift: c.id });
+        if (skill === "7" || skill === "10") {
+          // One chosen card for each card played, as many as the rest of the hand allows.
+          const rest = p.hand.filter((c) => !ids.includes(c.id)).map((c) => c.id);
+          const k = Math.min(ids.length, rest.length);
+          if (k) for (const chosen of choose(rest, k)) plays.push({ ...base, skill, chosen });
+        } else if (skill === "Q") {
+          // The call names a rank still in the hand, which everyone then throws away.
+          const held = new Set(p.hand.filter((c) => !ids.includes(c.id)).map((c) => c.rank));
+          for (const call of ranks) if (held.has(call)) plays.push({ ...base, skill, call });
         } else plays.push({ ...base, skill });
       }
       if (m.top) plays.push(pass);
@@ -298,8 +317,9 @@ function applyAction(state: GameState, input: unknown, actor: number): GameState
   const a = actions(playerView(state, actor)).find((candidate) => {
     const fields: Record<string, unknown> = candidate;
     return (
-      ["type", "id", "slot", "skill", "gift", "out"].every((k) => fields[k] === input[k]) &&
-      JSON.stringify(fields.ids) === JSON.stringify(input.ids)
+      ["type", "id", "slot", "skill", "call", "out"].every((k) => fields[k] === input[k]) &&
+      JSON.stringify(fields.ids) === JSON.stringify(input.ids) &&
+      JSON.stringify(fields.chosen) === JSON.stringify(input.chosen)
     );
   });
   if (!a) return state;
@@ -380,7 +400,7 @@ function applyAction(state: GameState, input: unknown, actor: number): GameState
         const play = legalPlays(p.hand, matchOf(s), s.rules).find(
           (play) => play.cards.map((c) => c.id).join() === a.ids.join(),
         )!;
-        record(s, actor, resolvePlay(s, play, a.skill, a.gift));
+        record(s, actor, resolvePlay(s, play, a.skill, a.chosen, a.call));
       } else {
         record(s, actor, resolvePlay(s, null));
       }

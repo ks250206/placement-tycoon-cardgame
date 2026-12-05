@@ -1008,33 +1008,35 @@ export function mountTableau(
       flash: 0xfff4c8,
       shake: 4,
     },
-    J: {
+    back: {
       title: "11バック",
       sub: "強さが一時的に逆転",
       cue: "magic",
       accent: 0x7fc8ff,
       palette: ["#f3fbff", "#a6dcff", "#4b8fd4"],
     },
-    9: {
-      title: "9リバース",
-      sub: "順番が逆回りに",
+    7: {
+      title: "7渡し",
+      sub: "出した枚数だけ次の人へ",
+      cue: "magic",
+      accent: 0xf3a0ff,
+      palette: ["#fff4ff", "#f1b7ff", "#a856c2"],
+    },
+    10: {
+      title: "10捨て",
+      sub: "出した枚数だけ手札を捨てる",
       cue: "magic",
       accent: 0x8fe39a,
       palette: ["#f3fff2", "#b3f0b0", "#3f9c55"],
     },
-    5: {
-      title: "5スキップ",
-      sub: "次の人を飛ばす",
-      cue: "magic",
+    Q: {
+      title: "Qボンバー",
+      sub: "全員が指名の数字を捨てる",
+      cue: "slash",
       accent: 0xffb36b,
       palette: ["#fff8ef", "#ffcf96", "#d1782b"],
-    },
-    7: {
-      title: "7渡し",
-      sub: "1枚を次の人へ",
-      cue: "magic",
-      accent: 0xf3a0ff,
-      palette: ["#fff4ff", "#f1b7ff", "#a856c2"],
+      flash: 0xffe0b8,
+      shake: 8,
     },
     revolution: {
       title: "革命",

@@ -256,8 +256,9 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
       const theta = n > 1 ? ((i / (n - 1)) * 2 - 1) * angle : 0;
       const x = m.w / 2 + Math.sin(theta) * radius,
         y = baseline + radius * (1 - Math.cos(theta));
-      const selected = ui.selected.includes(card.id),
-        effects = ui.gift ? [] : (ui.effects.get(card.id) ?? []);
+      // While a skill waits for its choice, the set to play and the cards chosen stand raised.
+      const selected = ui.selected.includes(card.id) || !!ui.choice?.chosen.includes(card.id),
+        effects = ui.choice ? [] : (ui.effects.get(card.id) ?? []);
       const group = new Container3D();
       hand.addChild(group);
       const tilt = 5,
@@ -350,19 +351,30 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
         }
       }
       const canPick = s.active === 0 && ["scout", "match"].includes(s.phase);
-      const gift = ui.gifts.find((a) => a.gift === card.id);
       const swap = ui.swaps.find((a) => a.out === card.id);
-      const command: Command | undefined = ui.gift
-        ? gift
+      // In a skill choice only the cards outside the set can be picked; for a Q bomber, only
+      // those whose rank can be called.
+      const choosable =
+        !!ui.choice &&
+        !ui.selected.includes(card.id) &&
+        (ui.choice.skill !== "Q" || ui.variants.some((a) => a.call === card.rank));
+      const command: Command | undefined = ui.choice
+        ? choosable
+          ? { pick: card.id }
+          : undefined
         : ui.buying
           ? swap
           : canPick
             ? { pick: card.id }
             : { ui: "inspect", id: card.id };
-      const label =
-        card.id +
-        (ui.gift ? "を渡す" : ui.buying ? "を山へ戻す" : canPick ? "を選択" : "を確認") +
-        (effects.length ? "、発動可能 " + effects.join("・") : "");
+      const verb = ui.choice
+        ? { "7": "を渡す", "10": "を捨てる", Q: "のランクを指名", "8": "" }[ui.choice.skill]
+        : ui.buying
+          ? "を山へ戻す"
+          : canPick
+            ? "を選択"
+            : "を確認";
+      const label = card.id + verb + (effects.length ? "、発動可能 " + effects.join("・") : "");
       const cs = Math.cos(theta),
         sn = Math.sin(theta),
         cy = y - lift;

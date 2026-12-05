@@ -1,6 +1,6 @@
 import type { Card, LegalAction, Phase, PlayerView, TableState, PlayAction } from "../model.ts";
-import type { Button, ClearingTrick, Command } from "./types.ts";
-import { skills, score } from "../economy.ts";
+import type { BoardModel, Button, ClearingTrick, Command } from "./types.ts";
+import { factions, skills, score } from "../economy.ts";
 import { ranks, suits } from "../market.ts";
 import { tableEffects } from "../match.ts";
 
@@ -16,7 +16,13 @@ export const phases = {
   final: ["IV", "最終得点配置", "Final Placement"],
   finished: ["IV", "最終結果", "Final Scores"],
 };
-export const effectNames = { ...skills, counter: "♠3返し", revolution: "革命", lock: "縛り" };
+export const effectNames = {
+  ...skills,
+  counter: "♠3返し",
+  revolution: "革命",
+  lock: "縛り",
+  back: "11バック",
+};
 // A clearing play moves to discard immediately. Keep it visible while the stack leaves the table.
 export function clearedTrick(
   before: TableState | undefined,
@@ -56,6 +62,15 @@ export const sortedHand = (hand: Card[]) =>
     );
 export const sameSet = (a: string[], b: string[]) =>
   a.length === b.length && a.every((id) => b.includes(id));
+// The round's contest card, as one line: its name, the prizes by place and any influence.
+export function contestLine(s: TableState, short = false) {
+  const { name, prizes, faction } = s.contest;
+  const gold = short
+    ? "1位 " + prizes[0] + "G"
+    : prizes.map((g, i) => i + 1 + "位" + g + "G").join("・");
+  const bonus = faction === undefined ? "" : "・1位に" + factions[faction] + "+1";
+  return "試合「" + name + "」 " + gold + (short ? "" : bonus);
+}
 export const hasTurn = (s: TableState) => !["settlement", "finished"].includes(s.phase);
 export function turnName(s: TableState) {
   return hasTurn(s) ? s.players[s.active].name + "の手番" : phases[s.phase][1];
@@ -98,7 +113,7 @@ export function effectHints(s: PlayerView, options: LegalAction[], selection: st
     if (exact && a.ids.length !== selection.length) continue;
     const cards = a.ids.map((id) => hand.get(id)!);
     let names: string[];
-    if (a.skill) names = a.skill === "7" && !a.gift ? [] : [skills[a.skill]];
+    if (a.skill) names = [skills[a.skill]];
     else {
       const kind = cards.every((c) => c.rank === cards[0].rank) ? "set" : "run";
       names = tableEffects(s.match, s.rules, cards, kind).map((id) => effectNames[id]);
@@ -116,7 +131,7 @@ export function controls(
   s: TableState,
   options: LegalAction[],
   selected: string[],
-  giftMode: boolean,
+  choice: BoardModel["choice"] = null,
   buying: string | null = null,
 ): Button[] {
   if (s.phase === "finished")
@@ -150,17 +165,30 @@ export function controls(
     );
     return action ? [button(next?.[0] ?? action.label, action, true)] : [];
   }
-  if (giftMode) return [button("戻る", { ui: "cancelGift" })];
   const plays = options.filter(
     (a): a is PlayAction & { label: string } => a.type === "play" && sameSet(a.ids, selected),
   );
+  if (choice) {
+    // The cards to hand over or throw away are chosen first, then confirmed.
+    const ready =
+      choice.skill !== "Q" &&
+      choice.chosen.length === choice.need &&
+      plays.find((a) => a.skill === choice.skill && sameSet(a.chosen ?? [], choice.chosen));
+    const verb = choice.skill === "7" ? "渡す" : "捨てる";
+    return [button("戻る", { ui: "cancelSkill" }), ...(ready ? [button(verb, ready, true)] : [])];
+  }
   const normal = plays.find((a) => !a.skill);
-  const skill = plays.find((a) => a.skill && (a.skill !== "7" || a.gift));
+  const skill = plays.find((a) => a.skill);
   const list = [];
   if (selected.length) list.push(button("選択解除", { ui: "clear" }));
   if (options.some((a) => a.type === "pass")) list.push(button("パス", { type: "pass" }));
   if (normal) list.push(button("場に出す", normal, !skill));
-  if (skill?.skill)
-    list.push(button(skills[skill.skill], skill.gift ? { ui: "gift" } : skill, true));
+  if (skill?.skill) {
+    // With nothing left to choose, the skill plays at once.
+    const direct = skill.skill === "8" || (skill.skill !== "Q" && !skill.chosen?.length);
+    list.push(
+      button(skills[skill.skill], direct ? skill : { ui: "skill", skill: skill.skill }, true),
+    );
+  }
   return list;
 }

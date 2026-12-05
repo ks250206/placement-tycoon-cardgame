@@ -14,7 +14,9 @@ test("タイトルから開始し、札を確保しても上下の表示とタ�
   await page.goto("/");
   const main = page.getByRole("main");
   await expect(main).toHaveAttribute("data-screen", "title");
-  await expect(page.getByRole("button", { name: "ゲーム開始" })).toBeVisible();
+  // A fresh CI runner has an empty Mesa shader cache, so WebKit's first canvas uploads on
+  // software GL compile its conversion shaders and the first title frame can take 10 s or more.
+  await expect(page.getByRole("button", { name: "ゲーム開始" })).toBeVisible({ timeout: 45_000 });
   await page.keyboard.press("Tab");
   await page.getByRole("button", { name: "遊び方" }).tap();
   await expect(main).toHaveAttribute("data-screen", "help");

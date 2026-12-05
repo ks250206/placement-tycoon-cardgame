@@ -152,6 +152,38 @@ await test("8切りは、ほかに持っている人が1人以下のときに買
   assert.notDeepEqual(decide(s), { type: "place", id: "skill8" });
 });
 
+await test("第1ラウンドの CPU は別々の派閥を支援し、ライバルが手をつけた派閥を避ける", () => {
+  let s = strategyTable(1);
+  // Investments and the 8 cut are already bought, so the first placements go to factions.
+  s.players.forEach((p) => {
+    p.gold = 30;
+    p.investments = 3;
+    p.skills = ["8"];
+  });
+  const chosen: number[] = [];
+  for (const seat of [1, 2, 3]) {
+    s.active = seat;
+    const a = decide(s);
+    assert.ok(a?.type === "place" && /^(support|diplomacy)\d$/.test(a.id), JSON.stringify(a));
+    chosen.push(Number(a.id.slice(-1)));
+    s = transition(s, a);
+  }
+  assert.equal(new Set(chosen).size, 3);
+  const t = strategyTable(1);
+  t.players[1].gold = 30;
+  t.players[1].investments = 3;
+  t.players[1].skills = ["8"];
+  for (const [seat, f] of [
+    [0, 0],
+    [2, 2],
+    [3, 4],
+  ])
+    t.players[seat].influence[f] = 1;
+  t.active = 1;
+  const a = decide(t);
+  assert.ok(a?.type === "place" && !["0", "2", "4"].includes(a.id.slice(-1)), JSON.stringify(a));
+});
+
 await test("序盤は投資し、増員には金を使わない", () => {
   const s = strategyTable(1);
   s.players[0].gold = 30;

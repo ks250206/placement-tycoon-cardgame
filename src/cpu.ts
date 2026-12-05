@@ -64,6 +64,9 @@ interface Table {
   run: boolean;
   unseen: Card[];
   eight: boolean;
+  // The sandstorm (three 3s clear anything) and the 4 stop of 8 cuts.
+  storm: boolean;
+  stop: boolean;
 }
 const power = (c: Card, reversed: boolean) =>
   c.rank === "JK" ? 100 : reversed ? 12 - key(c) : key(c);
@@ -107,9 +110,13 @@ function partition(hand: Card[], t: Pick<Table, "reversed" | "run">): Group[] {
 function answerable(g: Group, t: Table) {
   const first = g.cards[0],
     n = g.cards.length;
+  const unseenOf = (rank: string) => t.unseen.filter((c) => c.rank === rank).length;
+  if (t.storm && g.kind === "set" && n === 3 && first.rank === "3") return false;
+  // Three unseen 3s may be a sandstorm, which goes on anything.
+  if (t.storm && unseenOf("3") >= 3) return true;
   if (first.rank === "JK") return t.unseen.some((c) => c.id === "♠3");
   if (g.kind === "set") {
-    if (t.eight && first.rank === "8") return false;
+    if (t.eight && first.rank === "8") return t.stop && unseenOf("4") >= n;
     if (n === 1 && t.unseen.some((c) => c.rank === "JK")) return true;
     for (const group of Map.groupBy(
       t.unseen.filter((c) => c.rank !== "JK"),
@@ -142,6 +149,8 @@ function tableOf(s: TableState): Table {
     run: s.rules.includes("run"),
     unseen: deck.filter((c) => !seen.has(c.id)),
     eight: p.equipped.includes("8"),
+    storm: s.rules.includes("sandstorm"),
+    stop: s.rules.includes("stop"),
   };
 }
 
@@ -153,6 +162,8 @@ function match(s: TableState, opts: LegalAction[]): Action {
     (a): a is Extract<LegalAction, { type: "play" }> => a.type === "play" && !a.skill,
   );
   if (!plays.length) return pass;
+  // Stopping an 8 cut with 4s takes the lead from the cutter.
+  if (m.cut) return plays[0];
   const handGroups = partition(p.hand, t);
   const control = (g: Group) => !answerable(g, t);
   const loose = (g: Group) => !control(g);
@@ -228,9 +239,10 @@ function match(s: TableState, opts: LegalAction[]): Action {
       ),
     );
     const cut =
-      t.eight &&
-      cs[0].rank === "8" &&
-      opts.some((o) => o.type === "play" && o.skill === "8" && sameIds(o.ids, a.ids));
+      (t.eight &&
+        cs[0].rank === "8" &&
+        opts.some((o) => o.type === "play" && o.skill === "8" && sameIds(o.ids, a.ids))) ||
+      (t.storm && cs.length === 3 && cs.every((c) => c.rank === "3"));
     // A set of Js turns the order over for the rest of the trick, so it holds no trick.
     const back = a.ids.length && cs[0].rank === "J";
     const wins = cut || (!back && !answerable(g, { ...t, reversed: m.revolution !== m.back }));

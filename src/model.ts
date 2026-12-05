@@ -3,11 +3,21 @@ import type { ranks, suits } from "./market.ts";
 export type Rank = (typeof ranks)[number];
 export type Suit = (typeof suits)[number];
 export type Skill = "7" | "8" | "10" | "Q";
-export type Rule = "run" | "lock" | "revolution";
+// Shared rules: runs, suit locks and revolutions, and the card effects every player gets
+// while the rule is on: 5 skip, 9 reverse, the three-3 sandstorm and the 4 stop of an 8 cut.
+export type Rule = "run" | "lock" | "revolution" | "skip" | "reverse" | "sandstorm" | "stop";
 // How the CPUs play a match: by plan, or by looking ahead over sampled hands.
 export type Difficulty = "normal" | "strong";
 // "back" is the 11 back every set of Js starts, for the rest of the trick.
-export type TableEffect = "counter" | "lock" | "revolution" | "back";
+export type TableEffect =
+  | "counter"
+  | "lock"
+  | "revolution"
+  | "back"
+  | "skip"
+  | "reverse"
+  | "sandstorm"
+  | "stop";
 export type Phase =
   | "market"
   | "contract"
@@ -40,6 +50,10 @@ export interface Match {
   lock: string | null;
   back: boolean;
   revolution: boolean;
+  // Turn order: 1 clockwise, -1 after a 9 reverse.
+  direction: 1 | -1;
+  // An 8 cut waiting for the others to stop it with 4s, when the 4 stop is on.
+  cut: boolean;
   ranking: number[];
   discard: Card[];
   trickStart: number;
@@ -73,6 +87,8 @@ export interface TableState {
   allies: (number | null)[];
   rules: Rule[];
   initialRules: Rule[];
+  // The shared rules drawn at random for this round, on for free beside any bought.
+  drawn: Rule[];
   occupied: Record<string, number[]>;
   log: string[];
   receipts: { id: number; base: number; bonus: number }[];

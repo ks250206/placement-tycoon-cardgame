@@ -41,6 +41,7 @@ export function newGame(
     allies: Array(5).fill(null),
     rules: [...activeRules],
     initialRules: [...activeRules],
+    drawn: [],
     occupied: {},
     log: [],
     receipts: [],
@@ -76,7 +77,19 @@ export function newGame(
   s.contests = contestDeck(rounds, () => random(s));
   s.contest = s.contests.shift()!;
   dealOpening(s, () => random(s));
+  drawRules(s);
   return s;
+}
+// Each round turns on none, one or two more shared rules at random, shown with the contest
+// card: no extra rule a quarter of the time, one rule 45%, two rules 30%.
+function drawRules(s: GameState) {
+  const left = (Object.keys(rules) as Rule[]).filter((r) => !s.initialRules.includes(r));
+  const roll = random(s);
+  const count = roll < 0.25 ? 0 : roll < 0.7 ? 1 : 2;
+  s.drawn = [];
+  for (let i = 0; i < count && left.length; i++)
+    s.drawn.push(...left.splice(Math.floor(random(s) * left.length), 1));
+  s.rules = [...s.initialRules, ...s.drawn];
 }
 function random(s: GameState) {
   s.rng = (Math.imul(s.rng, 1664525) + 1013904223) >>> 0;
@@ -161,7 +174,7 @@ function nextRound(s: GameState) {
   s.lead = null;
   s.order = s.receipts.map((r) => r.id);
   s.shared = factions.map((_, f) => s.players.reduce((n, p) => n + p.influence[f], 0) >= 6);
-  s.rules = [...s.initialRules];
+  drawRules(s);
   s.occupied = {};
   s.pool = [];
   s.match = null;

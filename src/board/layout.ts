@@ -1,7 +1,7 @@
 import type { PlayerView } from "../model.ts";
 import type { StrategyOffer } from "../economy.ts";
 import type { Command, ClearingTrick, Layout, Piece } from "./types.ts";
-import { contestLine, effectNames } from "./presentation.ts";
+import { contestLine, effectNames, ruleLine } from "./presentation.ts";
 import { matchOf, trickCards } from "../match.ts";
 import { ranks } from "../market.ts";
 import {
@@ -136,6 +136,25 @@ function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) 
       "#fff0c8",
     );
   });
+  // This round's shared rules fill the joker row left of the two jokers.
+  const ruleY = top + 4 * (ch + 8) + ch / 2;
+  text(
+    c,
+    "今回の共有ルール　" + ruleLine(s),
+    left + (11 * cw - 12) / 2,
+    ruleY - (layout.portrait ? 0 : 12),
+    layout.portrait ? 24 : 30,
+    "#4a3a2a",
+  );
+  if (!layout.portrait)
+    text(
+      c,
+      "抽選で無料。戦略配置で追加購入できます",
+      left + (11 * cw - 12) / 2,
+      ruleY + 22,
+      20,
+      "#7a6444",
+    );
   rows.forEach((suit, row) => {
     const y = top + row * (ch + 8),
       ink = ["♥", "♦"].includes(suit) ? "#9b3c35" : suit === "★" ? "#5b3f8a" : "#29383a";
@@ -322,7 +341,8 @@ function drawStrategy(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout
     } else factionTracks(c, s, layout, offers);
     return;
   }
-  const cols = layout.portrait ? 2 : group === 0 ? 3 : 4;
+  // Seven shared rules and four skills share a tab, in three rows.
+  const cols = layout.portrait ? (group === 1 ? 3 : 2) : group === 0 ? 3 : 4;
   const w = (layout.width - (layout.portrait ? 54 : 140)) / cols - 12,
     rows = Math.ceil(offers.length / cols),
     h = Math.min(150, 390 / rows - 10);
@@ -331,12 +351,17 @@ function drawStrategy(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout
       y = 326 + Math.floor(i / cols) * (h + 10);
     tile(c, x, y, w, h, o.enabled ? "#f6e4bc" : "#dbccaf");
     text(c, o.label, x + w / 2, y + h * 0.34, 28, "#382f27");
+    const active = o.rule !== undefined && s.rules.includes(o.rule);
     text(
       c,
-      o.cost +
-        " G" +
-        (o.points ? "  /  " + o.points + " VP" : "") +
-        (o.income ? "  /  +" + o.income + " G" : ""),
+      active
+        ? s.drawn.includes(o.rule!)
+          ? "抽選で有効"
+          : "有効"
+        : o.cost +
+            " G" +
+            (o.points ? "  /  " + o.points + " VP" : "") +
+            (o.income ? "  /  +" + o.income + " G" : ""),
       x + w / 2,
       y + h * 0.7,
       23,
@@ -458,9 +483,12 @@ function drawMatch(
   } else shadow(c, mid + 10, 432, 176 + (step * (count - 1)) / 2, 160);
   text(c, last || "最初の札を出してください", mid, 622, last ? 34 : 27, "#f5e8be");
   const conditions = [
+    s.rules.length ? ruleLine(s) : "基本ルール",
     match.revolution ? "革命中" : "通常",
     match.back && "11バック",
     match.lock && "縛り " + match.lock,
+    match.direction === -1 && "逆回り",
+    match.cut && "4で8切りを止められる",
   ];
   text(
     c,

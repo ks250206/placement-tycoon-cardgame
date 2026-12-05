@@ -11,7 +11,7 @@ import type {
 } from "./board/types.ts";
 import type { GameEvent } from "./board/events.ts";
 import { refreshCanvasTexture } from "./board/texture.ts";
-import { Application, BaseTexture, utils } from "pixi.js";
+import { Application, BaseTexture, type Renderer, utils } from "pixi.js";
 import {
   Camera,
   Color,
@@ -125,6 +125,14 @@ function clipAtY(points: Point[], boundary: number, sign: number): Point[] {
   }
   return clipped;
 }
+// SwiftShader and llvmpipe run WebGL on the CPU, where every pixel and every lit surface costs
+// time that a GPU would not spend.
+const glOf = (app: Application) => (app.renderer as Renderer).gl;
+function softwareRendered(gl: WebGLRenderingContext) {
+  const info = gl.getExtension("WEBGL_debug_renderer_info");
+  const name = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "";
+  return /swiftshader|llvmpipe|softpipe|software/i.test(name);
+}
 export function mountTableau(
   host: HTMLElement,
   onTargets: (hits: Target[], description: string) => void,
@@ -138,6 +146,28 @@ export function mountTableau(
     resolution: Math.min(devicePixelRatio, 2),
     powerPreference: "low-power",
   });
+  // Without a GPU the table keeps play responsive by drawing one pixel per CSS pixel and
+  // leaving its wooden slabs unlit. Some browsers hide the renderer's name, so the first
+  // frame is drawn again once its shaders and textures are ready, and timed until its pixels
+  // exist. A GPU finishes that frame in a few milliseconds.
+  const gl = glOf(app);
+  let software = softwareRendered(gl),
+    calibrated = software;
+  if (software) app.renderer.resolution = 1;
+  function calibrate() {
+    if (calibrated) return;
+    calibrated = true;
+    const pixel = new Uint8Array(4);
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    const start = performance.now();
+    app.render();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+    if (performance.now() - start < 20) return;
+    software = true;
+    app.renderer.resolution = 1;
+    app.renderer.resize(app.screen.width, app.screen.height);
+    app.render();
+  }
   const frontRoot = new Container3D();
   const front = foreground(app, frontRoot);
   const fx = createFx(() => front.reduced.matches);
@@ -283,7 +313,7 @@ export function mountTableau(
     return shape(
       parent,
       "cube",
-      paint(color, true),
+      paint(color, !software),
       x,
       y + height / 2,
       z,
@@ -577,6 +607,7 @@ export function mountTableau(
   let flat = false,
     ended = false,
     frame = 0,
+    waiting: ReturnType<typeof setTimeout> | undefined,
     previous = new Set<string>(),
     animated: Flight[] = [];
   let panX = 0,
@@ -839,14 +870,16 @@ export function mountTableau(
   }
   function drawFrame(now: number) {
     cancelAnimationFrame(frame);
+    clearTimeout(waiting);
     frame = 0;
     if (ended) return;
     if (titlePage) {
       const busy = front.titleTick(now);
       const pending = fx.tick(now) || busy;
       app.render();
+      calibrate();
       lastDraw = now;
-      if (pending && !document.hidden) frame = requestAnimationFrame(nextFrame);
+      queueNext(pending);
       return;
     }
     if (!frontLayout) return;
@@ -909,8 +942,23 @@ export function mountTableau(
     shaking = shakeNow;
     pending = fx.tick(now) || pending;
     app.render();
+    calibrate();
     lastDraw = now;
-    if (pending && !document.hidden) frame = requestAnimationFrame(nextFrame);
+    queueNext(pending);
+  }
+  // Software rendering makes every frame costly, so an idle table sleeps until the next
+  // scheduled effect instead of drawing frames that show nothing new.
+  function queueNext(pending: boolean) {
+    if (document.hidden) return;
+    if (pending) frame = requestAnimationFrame(nextFrame);
+    else {
+      const at = fx.due();
+      if (at < Infinity)
+        waiting = setTimeout(
+          () => drawFrame(performance.now()),
+          Math.max(0, at - performance.now()),
+        );
+    }
   }
   function nextFrame(now: number) {
     const smooth = fx.busy() || animated.length > 0 || clearing !== null || poseTo !== null;
@@ -918,8 +966,10 @@ export function mountTableau(
     else frame = requestAnimationFrame(nextFrame);
   }
   function visible() {
-    if (document.hidden) cancelAnimationFrame(frame);
-    else drawFrame(performance.now());
+    if (document.hidden) {
+      cancelAnimationFrame(frame);
+      clearTimeout(waiting);
+    } else drawFrame(performance.now());
   }
   document.addEventListener("visibilitychange", visible);
   const specials: Record<
@@ -1493,6 +1543,7 @@ export function mountTableau(
       ended = true;
       observer.disconnect();
       document.removeEventListener("visibilitychange", visible);
+      clearTimeout(waiting);
       fx.destroy();
       front.destroy();
       cancelAnimationFrame(frame);

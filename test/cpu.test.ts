@@ -92,7 +92,7 @@ function strategyTable(round: number) {
   s.active = 0;
   return s;
 }
-await test("最終ラウンドは手持ちの金で最も多くの点を取る組み合わせから置く", () => {
+await test("最終盤は手持ちの金で最も多くの点を取る組み合わせから置き、同盟も点として数える", () => {
   const s = strategyTable(15);
   s.players[0].gold = 31;
   const a = decide(s);
@@ -106,11 +106,11 @@ await test("最終ラウンドは手持ちの金で最も多くの点を取る�
   t.players[0].gold = 8;
   t.players[0].influence[3] = 3;
   assert.deepEqual(decide(t), { type: "place", id: "support3" });
-  // A rival level with this player's alliance would take it, so it is kept first.
-  t.players[0].influence[3] = 4;
-  t.allies[3] = 0;
-  t.players[2].influence[3] = 4;
-  assert.deepEqual(decide(t), { type: "place", id: "support3" });
+  // Earlier in the game a rival would win it back, so the gold buys points instead.
+  t.round = 5;
+  t.players[0].influence = [3, 3, 0, 3, 0];
+  t.players[0].investments = 3;
+  assert.deepEqual(decide(t), { type: "place", id: "vp0" });
 });
 
 await test("序盤は投資し、増員には金を使わない", () => {

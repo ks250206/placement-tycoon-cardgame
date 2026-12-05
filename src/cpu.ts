@@ -1,40 +1,20 @@
 import type { Action, Card, LegalAction, Player, Skill, TableState } from "./model.ts";
 import { actions } from "./game.ts";
 import { cards, ranks, suits } from "./market.ts";
-import { marketOffers, strategyOffers, type StrategyOffer } from "./economy.ts";
+import { strategyOffers, type StrategyOffer } from "./economy.ts";
 import { matchOf } from "./match.ts";
 
-// Tuning knobs, exported so the simulation scripts can compare variants.
-export const tuning = {
-  investMargin: 6,
-  workerValue: 4,
-  workerMargin: 1000,
-  vpFrom: 1,
-  supportUntil: 10,
-  targetInfluence: [4, 4, 3],
-  factions: 2,
-  diplomacy: true,
-  pointsFirst: false,
-  rivalWeight: 1,
-  skillsUntil: 0,
-  skillOrder: ["8"] as Skill[],
-  skillReserve: 0,
-  rules: false,
-  alliancesFrom: -1,
-  alliances: true,
-  stealBonus: 1,
-  defend: true,
-  sizeWeight: 1.5,
-  capHand: 99,
-  capPower: 11,
-  strongAt: 2,
-  cutWhenLoose: 99,
-  splitBelow: 8,
-  reserveCount: 0,
-  reserveFrom: 1,
-  reserveRanks: ["2"] as string[],
-  reserveKeep: 20,
-};
+// Values chosen by seat-rotated simulation against the earlier CPU and fixed strategies.
+// Investing pays 2G a round, so it is bought while the rounds left repay its price by this
+// much. Two factions at influence 3 each open a faction point space (12G for 2VP); more
+// factions, or more influence in them, cost more points than they returned. A set worth
+// less than a 10 may be broken up to answer a play. Alliances are bought only when this
+// many rounds or fewer remain.
+const investMargin = 6,
+  factionCount = 2,
+  factionInfluence = 3,
+  allianceRounds = 4,
+  splitBelow = 8;
 
 const pass = { type: "pass" } as const;
 const deck: Card[] = [
@@ -49,7 +29,8 @@ export function cpuAction(s: TableState): Action | undefined {
   const opts = actions(s);
   switch (s.phase) {
     case "market":
-      return market(s) ?? pass;
+      // A reserved card costs a worker and gold that buy more points in the strategy phase.
+      return pass;
     case "contract":
       return contract(s, opts);
     case "scout":
@@ -213,7 +194,7 @@ function match(s: TableState, opts: LegalAction[]): Action {
           flip,
           score:
             g.power -
-            g.cards.length * tuning.sizeWeight +
+            g.cards.length * 1.5 +
             (lonely && g.cards.length === 1 ? 20 - g.power * 2 : 0) +
             (flip === 0 ? 0 : flip > 0 ? -100 : 100),
         };
@@ -244,8 +225,7 @@ function match(s: TableState, opts: LegalAction[]): Action {
       t.eight &&
       cs[0].rank === "8" &&
       opts.some((o) => o.type === "play" && o.skill === "8" && sameIds(o.ids, a.ids));
-    const wins =
-      cut || !answerable({ ...g, power: g.power }, { ...t, reversed: m.revolution !== m.back });
+    const wins = cut || !answerable(g, { ...t, reversed: m.revolution !== m.back });
     const restGroups = partition(rest, t);
     const restLoose = restGroups.filter(loose).length;
     const isControlGroup =
@@ -264,27 +244,18 @@ function match(s: TableState, opts: LegalAction[]): Action {
   const closing = scored.find((x) => x.wins && x.restLoose <= 1);
   if (closing) return withSkill(s, closing.a, opts, t);
   const loosePlans = handGroups.filter(loose).length;
-  const early = p.hand.length > tuning.capHand && !danger;
   const cheap = scored
-    .filter(
-      (x) =>
-        x.whole &&
-        !x.isControlGroup &&
-        !x.cut &&
-        revolt(x.cs) >= 0 &&
-        !(early && x.g.power >= tuning.capPower),
-    )
+    .filter((x) => x.whole && !x.isControlGroup && !x.cut && revolt(x.cs) >= 0)
     .sort((a, b) => a.g.power - b.g.power);
-  const cut = scored.find((x) => x.cut);
-  if (cut && loosePlans >= tuning.cutWhenLoose) return withSkill(s, cut.a, opts, t);
   if (cheap.length) return withSkill(s, cheap[0].a, opts, t);
-  if (danger || loosePlans <= tuning.strongAt) {
+  if (danger || loosePlans <= 2) {
     const strong = scored.filter((x) => x.wins).sort((a, b) => a.g.power - b.g.power);
     if (strong.length) return withSkill(s, strong[0].a, opts, t);
   }
+  const cut = scored.find((x) => x.cut);
   if (cut && loosePlans <= 3) return withSkill(s, cut.a, opts, t);
   const split = scored
-    .filter((x) => !x.whole && !x.wins && !x.cut && x.g.power < tuning.splitBelow)
+    .filter((x) => !x.whole && !x.wins && !x.cut && x.g.power < splitBelow)
     .sort((a, b) => a.g.power - b.g.power)[0];
   if (split) return withSkill(s, split.a, opts, t);
   return pass;
@@ -390,16 +361,6 @@ function equip(s: TableState, opts: LegalAction[]): Action {
     .sort((a, b) => value(b.ids as Skill[]) - value(a.ids as Skill[]))[0];
 }
 
-// Strong cards are only worth a worker and their price while gold is plentiful.
-function market(s: TableState): Action | undefined {
-  const p = s.players[s.active];
-  if (p.reserved.length >= tuning.reserveCount || s.round < tuning.reserveFrom) return undefined;
-  const o = marketOffers(s)
-    .filter((o) => o.enabled && tuning.reserveRanks.includes(o.card.rank))
-    .sort((a, b) => a.cost - b.cost)[0];
-  return o && p.gold - o.cost >= tuning.reserveKeep ? { type: "reserve", id: o.id } : undefined;
-}
-
 // ---------------------------------------------------------------- strategy
 
 function strategy(s: TableState, opts: LegalAction[]): Action {
@@ -409,124 +370,51 @@ function strategy(s: TableState, opts: LegalAction[]): Action {
     (o) => o.enabled && opts.some((a) => a.type === "place" && a.id === o.id),
   );
   const find = (id: string) => enabled.find((o) => o.id === id);
-  const choose = (o: StrategyOffer | undefined) =>
-    o ? ({ type: "place", id: o.id } as const) : undefined;
-  if (tuning.defend) {
-    const o = defense(s, enabled);
-    if (o && (left > 0 || p.gold >= o.cost)) return choose(o)!;
-  }
-  // Final round: turn every coin into points.
-  if (left === 0) return choose(bestPoints(s, enabled)) ?? choose(find("bank")) ?? pass;
-  const invest = find("invest");
-  if (invest && 2 * left - invest.cost >= tuning.investMargin) return choose(invest)!;
-  const worker = find("worker");
-  if (worker && left * tuning.workerValue - worker.cost >= tuning.workerMargin)
-    return choose(worker)!;
-  if (tuning.pointsFirst && s.round >= tuning.vpFrom) {
-    const o = bestPoints(s, enabled);
-    if (o) return choose(o)!;
-  }
-  const targets = factionTargets(s, p);
-  if (s.round <= tuning.supportUntil)
-    for (const [rank, f] of targets.entries()) {
-      if (p.influence[f] >= tuning.targetInfluence[rank]) continue;
-      const o = find("support" + f) ?? (tuning.diplomacy ? find("diplomacy" + f) : undefined);
-      if (o) return choose(o)!;
+  const choose = (o: StrategyOffer) => ({ type: "place", id: o.id }) as const;
+  // Before the last round: dividends first, then the factions that open point spaces.
+  if (left > 0) {
+    const invest = find("invest");
+    if (invest && 2 * left - invest.cost >= investMargin) return choose(invest);
+    for (const f of factionTargets(s, p)) {
+      if (p.influence[f] >= factionInfluence) continue;
+      const o = find("support" + f) ?? find("diplomacy" + f);
+      if (o) return choose(o);
     }
-  if (tuning.skillsUntil >= s.round)
-    for (const id of tuning.skillOrder) {
-      const o = find("skill" + id);
-      if (o && p.gold - o.cost >= tuning.skillReserve) return choose(o)!;
-    }
-  if (tuning.rules) {
-    const o = ruleFor(s, enabled);
-    if (o) return choose(o)!;
   }
-  if (s.round >= tuning.vpFrom) {
-    const o = bestPoints(s, enabled);
-    if (o) return choose(o)!;
-  }
-  if (left <= tuning.alliancesFrom) {
-    const o = allianceMove(s, enabled, left);
-    if (o) return choose(o)!;
-  }
-  return choose(find("bank")) ?? pass;
+  const o = bestPoints(s, enabled) ?? find("bank");
+  return o ? choose(o) : pass;
 }
 
-// Spare gold late in the game buys influence that wins or keeps an alliance.
-function allianceMove(s: TableState, enabled: StrategyOffer[], left: number) {
-  const id = s.active,
-    p = s.players[id];
-  let best: { o: StrategyOffer; need: number } | null = null;
-  for (let f = 0; f < 5; f++) {
-    const o =
-      enabled.find((x) => x.id === "support" + f) ?? enabled.find((x) => x.id === "diplomacy" + f);
-    if (!o) continue;
-    const owner = s.allies[f];
-    const rival = Math.max(...s.players.filter((_, i) => i !== id).map((q) => q.influence[f]));
-    let need: number;
-    if (owner === id) need = rival >= p.influence[f] && left > 0 ? 1 : Infinity;
-    else need = Math.max(4, rival + 1) - p.influence[f];
-    if (need > left + 1 || need <= 0) continue;
-    if (!best || need < best.need) best = { o, need };
-  }
-  return best && p.gold >= best.o.cost * best.need ? best.o : undefined;
-}
-
-// A rule worth its price for the hand just dealt.
-function ruleFor(s: TableState, enabled: StrategyOffer[]) {
-  const p = s.players[s.active];
-  const plain = partition(p.hand, { reversed: false, run: false }).length;
-  const runs = partition(p.hand, { reversed: false, run: true }).length;
-  const run = enabled.find((o) => o.id === "run");
-  if (run && plain - runs >= 2) return run;
-  const revolution = enabled.find((o) => o.id === "revolution");
-  const quad = [...Map.groupBy(p.hand, (c) => c.rank).values()].some(
-    (g) => g.length === 4 && g[0].rank !== "JK",
-  );
-  const weak = p.hand.filter((c) => c.rank !== "JK" && key(c) <= 4).length;
-  const strong = p.hand.filter((c) => c.rank === "JK" || key(c) >= 10).length;
-  if (revolution && quad && weak > strong) return revolution;
-  return undefined;
-}
-
+// The factions with the most own influence and the least from rivals. The commerce guild
+// breaks ties, since its contract raises the bank's income.
 function factionTargets(s: TableState, p: Player) {
   return [0, 1, 2, 3, 4]
     .map((f) => {
       const rival = Math.max(...s.players.filter((q) => q !== p).map((q) => q.influence[f]));
-      return { f, score: p.influence[f] * 2 - rival * tuning.rivalWeight + (f === 2 ? 0.5 : 0) };
+      return { f, score: p.influence[f] * 2 - rival + (f === 2 ? 0.5 : 0) };
     })
     .sort((a, b) => b.score - a.score)
-    .slice(0, tuning.factions)
+    .slice(0, factionCount)
     .map((x) => x.f);
 }
 
-// One more influence that wins an alliance is worth its 2 points, like any purchase.
+// In the last rounds, one more influence that wins an alliance is worth its 2 points, like
+// any purchase. Earlier, rivals win it back and the race costs more than it scores.
 function allianceSteps(s: TableState, enabled: StrategyOffer[]) {
   const id = s.active,
     p = s.players[id];
+  if (s.rounds - s.round > allianceRounds) return [];
   return [0, 1, 2, 3, 4].flatMap((f) => {
     const owner = s.allies[f];
     if (owner === id || p.influence[f] + 1 < 4) return [];
     if (owner !== null && p.influence[f] + 1 <= s.players[owner].influence[f]) return [];
-    return enabled
-      .filter((o) => o.id === "support" + f || o.id === "diplomacy" + f)
-      .map((o) => ({ o, points: 2 + (owner === null ? 0 : tuning.stealBonus), space: "ally" + f }));
+    return (
+      enabled
+        .filter((o) => o.id === "support" + f || o.id === "diplomacy" + f)
+        // Taking an alliance from a rival also costs them 2 points.
+        .map((o) => ({ o, points: owner === null ? 2 : 3, space: "ally" + f }))
+    );
   });
-}
-
-// A rival level with this player's alliance takes it with one more influence.
-function defense(s: TableState, enabled: StrategyOffer[]) {
-  const id = s.active,
-    p = s.players[id];
-  for (let f = 0; f < 5; f++) {
-    if (s.allies[f] !== id) continue;
-    if (s.players.every((q, i) => i === id || q.influence[f] < p.influence[f])) continue;
-    const o =
-      enabled.find((x) => x.id === "support" + f) ?? enabled.find((x) => x.id === "diplomacy" + f);
-    if (o) return o;
-  }
-  return undefined;
 }
 
 // The purchase that leads to the most points this round with the gold at hand. Each space
@@ -535,7 +423,7 @@ function bestPoints(s: TableState, enabled: StrategyOffer[]) {
   const p = s.players[s.active];
   const buys = [
     ...enabled.filter((o) => o.points).map((o) => ({ o, points: o.points!, space: o.space })),
-    ...(tuning.alliances ? allianceSteps(s, enabled) : []),
+    ...allianceSteps(s, enabled),
   ];
   const spaces = [...Map.groupBy(buys, (x) => x.space).values()];
   let best = { points: 0, cost: 0, first: undefined as StrategyOffer | undefined };

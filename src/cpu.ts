@@ -2,7 +2,8 @@ import type { Action, Card, LegalAction, Player, Skill, TableState } from "./mod
 import { actions } from "./game.ts";
 import { cards, ranks, suits } from "./market.ts";
 import { marketOffers, strategyOffers, type StrategyOffer } from "./economy.ts";
-import { matchOf } from "./match.ts";
+import { legalPlays, matchOf } from "./match.ts";
+import { lookAhead } from "./search.ts";
 
 // Values chosen by seat-rotated simulation against the earlier CPU and fixed strategies.
 // Investing pays 2G a round, so it is bought while the rounds left repay its price by this
@@ -22,6 +23,11 @@ const deck: Card[] = [
   ...["I", "II"].map((n): Card => ({ id: "joker" + n, rank: "JK", suit: "★" })),
 ];
 const key = (c: Card) => (c.rank === "JK" ? -1 : ranks.indexOf(c.rank));
+const suitsOf = (cs: Card[]) =>
+  cs
+    .map((c) => c.suit)
+    .sort()
+    .join("");
 const sameIds = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((id) => b.includes(id));
 
@@ -40,7 +46,7 @@ export function cpuAction(s: TableState): Action | undefined {
     case "equip":
       return equip(s, opts);
     case "match":
-      return match(s, opts);
+      return s.difficulty === "strong" ? lookAheadMatch(s, opts) : match(s, opts);
     default:
       return opts[0];
   }
@@ -262,6 +268,50 @@ function match(s: TableState, opts: LegalAction[]): Action {
   if (split) return withSkill(s, split.a, opts, t);
   return pass;
 }
+// The strong CPU tries every play and the pass, each also with the skill use the plan above
+// would choose, against sampled rival hands, and finishes each sample by that plan. It keeps
+// what returns the most gold, counting the lead of the next round for the winner.
+function lookAheadMatch(s: TableState, opts: LegalAction[]): Action {
+  const t = tableOf(s),
+    p = s.players[s.active];
+  const plain = opts.filter(
+    (a): a is Extract<LegalAction, { type: "play" | "pass" }> =>
+      a.type === "pass" || (a.type === "play" && !a.skill),
+  );
+  const finish = plain.find((a) => a.type === "play" && a.ids.length === p.hand.length);
+  if (finish?.type === "play") return withSkill(s, finish, opts, t);
+  // Sets of the same size and rank play alike, unless the suits start a lock or one is the
+  // spade 3 that answers a joker, so one of each is enough.
+  const m = matchOf(s),
+    top = m.top && !m.lock && s.rules.includes("lock") ? suitsOf(m.top.cards) : null;
+  const seen = new Set<string>();
+  const candidates: Action[] = [];
+  for (const a of plain) {
+    if (a.type === "play") {
+      const cs = p.hand.filter((c) => a.ids.includes(c.id));
+      const same = cs.every((c) => c.rank === cs[0].rank);
+      const key = [
+        same ? cs[0].rank + "×" + cs.length : a.ids.join(),
+        top !== null && suitsOf(cs) === top,
+        a.ids.includes("♠3"),
+      ].join("|");
+      if (seen.has(key)) continue;
+      seen.add(key);
+    }
+    candidates.push(a);
+    const skilled = a.type === "play" ? withSkill(s, a, opts, t) : a;
+    if (skilled !== a) candidates.push(skilled);
+  }
+  return lookAhead(
+    s,
+    candidates,
+    (w) => match(w, sampleOptions(w)),
+    (w, id) => {
+      const rank = w.receipts.findIndex((r) => r.id === id);
+      return w.receipts[rank].base + w.receipts[rank].bonus + (rank ? 0 : leadValue);
+    },
+  );
+}
 function strengthOfIds(p: Player, ids: string[], t: Table) {
   return Math.min(...p.hand.filter((c) => ids.includes(c.id)).map((c) => power(c, t.reversed)));
 }
@@ -286,13 +336,10 @@ function withSkill(
   const groups = partition(rest, t);
   const inSet = (c: Card) =>
     (groups.find((g) => g.cards.some((x) => x.id === c.id))?.cards.length ?? 1) > 1;
-  // How much a card is worth keeping: strong cards and members of sets most.
-  const keep = (c: Card) => power(c, m.revolution) + (inSet(c) ? 30 : 0);
   if (skill === "7" || skill === "10") {
     // Hand over or throw away the cards least worth keeping.
-    const cost = (a: { chosen?: string[] }) =>
-      rest.filter((c) => a.chosen?.includes(c.id)).reduce((sum, c) => sum + keep(c), 0);
-    return variants.slice().sort((a, b) => cost(a) - cost(b))[0];
+    const chosen = leastKept(s, rest, variants[0].chosen?.length ?? 0, t);
+    return variants.find((a) => sameIds(a.chosen ?? [], chosen)) ?? base;
   }
   if (skill === "Q") {
     // Call the rank that empties the most weak cards from this hand and the fewest from rivals.
@@ -312,6 +359,46 @@ function withSkill(
     return score(best.call!) > 0.5 ? best : base;
   }
   return base;
+}
+
+// The k cards least worth keeping: weak cards outside sets first.
+function leastKept(s: TableState, rest: Card[], k: number, t: Table) {
+  const m = matchOf(s);
+  const groups = partition(rest, t);
+  const inSet = (c: Card) =>
+    (groups.find((g) => g.cards.some((x) => x.id === c.id))?.cards.length ?? 1) > 1;
+  const keep = (c: Card) => power(c, m.revolution) + (inSet(c) ? 30 : 0);
+  return rest
+    .slice()
+    .sort((a, b) => keep(a) - keep(b))
+    .slice(0, k)
+    .map((c) => c.id);
+}
+
+// The plays the plan weighs inside a look-ahead sample. A 7 pass or 10 discard offers only
+// the cards the plan would hand over or throw away, not every combination of them.
+function sampleOptions(s: TableState): LegalAction[] {
+  const m = matchOf(s),
+    p = s.players[s.active],
+    t = tableOf(s);
+  const opts: LegalAction[] = [];
+  for (const play of legalPlays(p.hand, m, s.rules)) {
+    const ids = play.cards.map((c) => c.id),
+      base = { type: "play", ids, label: "" } as const;
+    opts.push(base);
+    const skill = p.equipped.find((id) => id === play.cards[0].rank);
+    if (play.kind !== "set" || !skill) continue;
+    const rest = p.hand.filter((c) => !ids.includes(c.id));
+    if (skill === "7" || skill === "10") {
+      const k = Math.min(ids.length, rest.length);
+      if (k) opts.push({ ...base, skill, chosen: leastKept(s, rest, k, t) });
+    } else if (skill === "Q") {
+      for (const call of new Set(rest.map((c) => c.rank)))
+        if (call !== "JK") opts.push({ ...base, skill, call });
+    } else opts.push({ ...base, skill });
+  }
+  if (m.top) opts.push({ ...pass, label: "" });
+  return opts;
 }
 
 // ---------------------------------------------------------------- before the match

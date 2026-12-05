@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 import type {
   Action,
   Card,
+  Difficulty,
   LegalAction,
   PlayAction,
   PlayerView,
@@ -33,6 +34,7 @@ export type Command =
         | "cancelBuy"
         | "save"
         | "start"
+        | "difficulty"
         | "sound"
         | "title";
     };
@@ -108,7 +110,7 @@ export interface Layout {
   targets: BoardTarget[];
 }
 export interface Tableau {
-  showTitle(page: TitlePage): void;
+  showTitle(page: TitlePage, difficulty: Difficulty): void;
   update(s: PlayerView, model: BoardModel): void;
   focus(label: string | null, keyboard?: boolean): void;
   pan(dx: number, dy: number): void;

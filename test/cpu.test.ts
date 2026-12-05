@@ -5,6 +5,7 @@ import { newGame, transition, playerView, cpuAction } from "../src/game.ts";
 import { score, strategyOffers } from "../src/economy.ts";
 import { cards } from "../src/market.ts";
 import { matchStart } from "../src/match.ts";
+import { sample } from "../src/search.ts";
 
 const card = (id: string): Card => cards.find((c) => c.id === id) ?? { id, rank: "JK", suit: "★" };
 function table(hands: string[][], equipped: Skill[] = [], rules: GameState["rules"] = []) {
@@ -265,4 +266,66 @@ await test("席を入れ替えても、毎回一般VPを買うだけの相手よ
       if (scores[seat] > Math.max(...scores.filter((_, i) => i !== seat))) ahead++;
     }
   assert.ok(ahead >= 7, ahead + "/8");
+});
+
+// A match position where seat 2 holds ♣J and ♣Q, seat 1 has gone out, and every card seat 2
+// cannot see is a J or higher.
+function backEndgame() {
+  const s = table([["♠K"], [], ["♣J", "♣Q"], ["♥K", "♥J", "♦A"]]);
+  const m = s.match!;
+  m.ranking = [1];
+  s.pool = [card("♠A"), card("♣K")];
+  const live = new Set([...s.players.flatMap((p) => p.hand), ...s.pool].map((c) => c.id));
+  m.discard = [...cards, card("jokerI"), card("jokerII")].filter((c) => !live.has(c.id));
+  m.trickStart = m.discard.length;
+  s.active = 2;
+  return s;
+}
+await test("強いCPUは先読みで、Jの11バックで場を取ってから上がる筋を見つける", () => {
+  const s = backEndgame();
+  // The plan leads the Q, which the A answers, and finishes last.
+  assert.deepEqual(ids(decide(s)), ["♣Q"]);
+  // No unseen card is below a J, so the J's back holds the trick and the Q then goes out.
+  s.difficulty = "strong";
+  assert.deepEqual(ids(decide(s)), ["♣J"]);
+});
+
+await test("強いCPUは同じ局面で毎回同じ合法手を選ぶ", () => {
+  let s = newGame(5, { difficulty: "strong" });
+  while (s.phase !== "match")
+    s = transition(s, cpuAction(playerView(s, s.active)) ?? { type: "pass" });
+  for (let turn = 0; turn < 6 && s.phase === "match"; turn++) {
+    const view = playerView(s, s.active);
+    const a = cpuAction(view);
+    assert.deepEqual(cpuAction(view), a);
+    const next = transition(s, a);
+    assert.notEqual(next, s, JSON.stringify(a));
+    s = next;
+  }
+});
+
+await test("先読みの配り直しは、見えない札を相手の枚数どおりに配り、確保札は買った人に残す", () => {
+  let s = newGame(9);
+  while (s.phase !== "match")
+    s = transition(s, cpuAction(playerView(s, s.active)) ?? { type: "pass" });
+  // The next seat bought a card that is still in its hand.
+  const me = s.active,
+    rival = (me + 1) % 4;
+  const bought = s.players[rival].hand[0];
+  s.players[rival].reserved = [bought];
+  const view = playerView(s, me);
+  let random = 0.37;
+  const world = sample(view, () => (random = (random * 9301 + 0.49297) % 1));
+  assert.deepEqual(world.players[me].hand, view.players[me].hand);
+  world.players.forEach((p, i) => assert.equal(p.hand.length, view.players[i].count));
+  assert.ok(world.players[rival].hand.some((c) => c.id === bought.id));
+  const all = [...world.players.flatMap((p) => p.hand), ...world.pool].map((c) => c.id);
+  assert.equal(new Set(all).size, all.length);
+  assert.equal(all.length, 54);
+});
+
+await test("未定義の難易度ではゲームを始めない", () => {
+  assert.throws(() => newGame(1, { difficulty: "hard" }));
+  assert.equal(newGame(1).difficulty, "normal");
+  assert.equal(playerView(newGame(1, { difficulty: "strong" }), 0).difficulty, "strong");
 });

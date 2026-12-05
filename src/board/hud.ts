@@ -1,7 +1,7 @@
 import type { PlayerView } from "../model.ts";
 import type { BoardModel, Command, Page, Rect, ScreenHit } from "./types.ts";
 import { factions, rules, score, skills } from "../economy.ts";
-import { phases, turnName, hasTurn, seatInfo } from "./presentation.ts";
+import { contestLine, phases, turnName, hasTurn, seatInfo } from "./presentation.ts";
 import { box, context2D, text } from "./print.ts";
 
 export const sans = '"Noto Sans CJK JP","Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif';
@@ -175,7 +175,7 @@ export function hudLayout(w: number, h: number, s: PlayerView, ui: BoardModel) {
     const lines: { name: string; width: number }[][] = [[]];
     let used = 0;
     for (const id of p.equipped) {
-      const name = id === "J" ? "J 11バック" : skills[id],
+      const name = skills[id],
         width = widthOf(name, font) + 11;
       if (used && used + width > tileW - 17 - 25) {
         lines.push([]);
@@ -413,7 +413,17 @@ function hint(s: PlayerView, ui: BoardModel): string {
   if (s.phase === "finished") return "最終得点  ·  配置VP ＋ 同盟VP";
   if (s.phase === "settlement") return "順位賞金と連敗ボーナス";
   if (s.active !== 0) return s.players[s.active].name + " が考えています";
-  if (ui.gift) return "7渡し  ·  渡す手札を1枚選択";
+  if (ui.choice)
+    return ui.choice.skill === "Q"
+      ? "Qボンバー  ·  全員が捨てるランクを手札から選択"
+      : (ui.choice.skill === "7" ? "7渡し  ·  渡す" : "10捨て  ·  捨てる") +
+          "手札を" +
+          ui.choice.need +
+          "枚選択（" +
+          ui.choice.chosen.length +
+          "/" +
+          ui.choice.need +
+          "）";
   if (ui.buying)
     return (
       (ui.buying.startsWith("joker") ? "ジョーカー" : ui.buying) +
@@ -483,11 +493,12 @@ export function footer(
 const help = [
   "4人で15ラウンド遊び、最終VPが最も高い人が優勝します。同点は共同優勝です。",
   "9枚が配られた後、ドラフトで山に残る札を確保できます。左の3から右の2へ強くなります。1枚ごとにワーカー1人と表示額のGを使い、手札の1枚を山へ戻します。",
-  "13枚まで補充した後、残った駒を銀行、投資、技能、派閥、得点に配置します。同盟の保持は2 VPです。",
-  "大富豪では同じ枚数・種類でより強い札を重ねます。パスすると場が流れるまで待機します。",
-  "光る手札は効果を使える組み合わせに含まれます。個人技能は対応する数字の組だけで発動します。通常の提出も選べます。",
+  "13枚まで補充した後、残った駒を銀行、投資、技能、派閥、得点に配置します。派閥支援は影響力と2 Gを得ます。同盟の保持は2 VPです。",
+  "大富豪では同じ枚数・種類でより強い札を重ねます。Jを出すと場が流れるまで強弱が逆転します。パスすると場が流れるまで待機します。",
+  "光る手札は効果を使える組み合わせに含まれます。個人技能は対応する数字の組だけで発動します。7渡し・10捨ては手放す札を、Qボンバーは全員に捨てさせるランクを手札から選びます。",
   "装備中の技能は上の4席に表示されます。席を押すと、所有技能や確保札も確認できます。",
-  "試合の順位賞金は次回へ持ち越します。VPは配置と同盟で獲得します。最終ラウンドの得点マスは、最後の試合の後に順位順で開きます。",
+  "試合の賞金はラウンドごとの試合カードで決まり、次回へ持ち越します。共有ルールを買った人は試合の親として最初に出し、革命派の影響力を得ます。",
+  "VPは配置と同盟で獲得します。最終ラウンドの得点マスは、最後の試合の後に順位順で開きます。",
 ];
 function pageCopy(page: Page, s: PlayerView): [string, string[]] {
   if (page === "help") return ["遊び方", help];
@@ -540,11 +551,13 @@ function pageCopy(page: Page, s: PlayerView): [string, string[]] {
     ],
   ];
 }
+// Closing punctuation stays at the end of the line before, as Japanese typesetting expects.
+const noLineStart = "、。，．・：；？！）」』】〕ー";
 function wrap(value: string, width: number, size: number) {
   const result = [];
   let buf = "";
   for (const ch of value) {
-    if (buf && widthOf(buf + ch, size) > width) {
+    if (buf && !noLineStart.includes(ch) && widthOf(buf + ch, size) > width) {
       result.push(buf);
       buf = ch;
     } else buf += ch;
@@ -605,10 +618,20 @@ export function modal(
   }
   const lh = font * 1.65,
     per = Math.max(1, Math.floor((bottom - top - 8) / lh));
-  const rows = copy.flatMap((row) => wrap(row, w - pad * 2, font));
-  const pages = Math.ceil(rows.length / per) || 1,
+  // A page breaks between paragraphs, unless one paragraph alone is longer than a page.
+  const sheets: string[][] = [[]];
+  for (const paragraph of copy) {
+    const rows = wrap(paragraph, w - pad * 2, font);
+    let sheet = sheets[sheets.length - 1];
+    if (sheet.length && sheet.length + Math.min(rows.length, per) > per) sheets.push((sheet = []));
+    for (const row of rows) {
+      if (sheet.length === per) sheets.push((sheet = []));
+      sheet.push(row);
+    }
+  }
+  const pages = sheets.length,
     page = Math.min(ui.index, pages - 1);
-  const shown = rows.slice(page * per, (page + 1) * per);
+  const shown = sheets[page];
   shown.forEach((value, i) =>
     line(c, value, pad, top + 12 + i * lh, font, light, "left", sans, 500),
   );
@@ -652,5 +675,8 @@ export function phaseBanner(c: CanvasRenderingContext2D, w: number, h: number, s
     serif,
   );
   line(c, name, w / 2, h * 0.52, h * 0.31, light, "center", serif, 700, w - 2 * cut - 16);
-  line(c, english.toUpperCase(), w / 2, h * 0.78, h * 0.11, gold, "center", serif, 600);
+  // A new round opens on the market, announcing the contest its match plays for.
+  if (s.phase === "market")
+    line(c, contestLine(s, true), w / 2, h * 0.79, h * 0.13, gold, "center", sans, 700);
+  else line(c, english.toUpperCase(), w / 2, h * 0.78, h * 0.11, gold, "center", serif, 600);
 }

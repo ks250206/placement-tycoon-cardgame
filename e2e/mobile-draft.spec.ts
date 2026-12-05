@@ -5,7 +5,7 @@ test("タイトルから開始し、札を確保しても上下の表示とタ�
     const random = crypto.getRandomValues.bind(crypto);
     crypto.getRandomValues = (array) => {
       if (array instanceof Uint32Array && array.length === 1) {
-        array[0] = 38; // The human plays first, so the initial HUD has not yet been repainted.
+        array[0] = 89; // The human plays first, with ♦4 leftmost in hand and ♦2 for sale.
         return array;
       }
       return random(array);

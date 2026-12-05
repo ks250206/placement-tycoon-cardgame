@@ -1,10 +1,19 @@
 import type { PlayerView } from "../model.ts";
 import type { StrategyOffer } from "../economy.ts";
 import type { Command, ClearingTrick, Layout, Piece } from "./types.ts";
-import { effectNames } from "./presentation.ts";
+import { contestLine, effectNames } from "./presentation.ts";
 import { matchOf, trickCards } from "../match.ts";
 import { ranks } from "../market.ts";
-import { marketOffers, strategyOffers, score, factions, skills, slots, level } from "../economy.ts";
+import {
+  marketOffers,
+  strategyOffers,
+  score,
+  factions,
+  skills,
+  slots,
+  level,
+  supportIncome,
+} from "../economy.ts";
 import { surface, paper, box, plaque, text, shadow, frame, inks, seedRandom } from "./print.ts";
 export const groups = ["経済・勝利点", "共有ルール・スキル", "派閥・外交"];
 const titles = {
@@ -31,16 +40,19 @@ export const matSize = [336, 376] as const;
 
 function ribbon(c: CanvasRenderingContext2D, label: string, y: number) {
   const center = c.canvas.width / 2;
+  // The plaque widens to hold a long label, such as this round's contest and its prizes.
+  c.font = 'bold 23px Cinzel, Georgia, "Yu Mincho", "Noto Serif CJK JP", serif';
+  const width = Math.min(c.canvas.width - 140, Math.max(390, c.measureText(label).width + 64));
   c.strokeStyle = "#ae8954";
   c.lineWidth = 1.5;
   for (const side of [-1, 1]) {
     c.beginPath();
-    c.moveTo(center + side * 205, y);
+    c.moveTo(center + side * (width / 2 + 10), y);
     c.lineTo(center + side * (center - 54), y);
     c.stroke();
     text(c, "❖", center + side * (center - 48), y, 17, "#997445");
   }
-  plaque(c, center, y - 22, 390, 44, label, 23);
+  plaque(c, center, y - 22, width, 44, label, 23);
 }
 const parchment = new Map<number, HTMLCanvasElement>();
 function title(c: CanvasRenderingContext2D, s: PlayerView) {
@@ -49,7 +61,8 @@ function title(c: CanvasRenderingContext2D, s: PlayerView) {
   c.drawImage(parchment.get(w)!, 0, 0);
   text(c, "✦", w / 2, 43, 22, "#997539");
   text(c, titles[s.phase][0], w / 2, 105, w < 1000 ? 56 : 67, "#302c26");
-  ribbon(c, titles[s.phase][1], 185);
+  // The market shows what this round's match is worth.
+  ribbon(c, s.phase === "market" ? contestLine(s, w < 1000) : titles[s.phase][1], 185);
 }
 function tile(
   c: CanvasRenderingContext2D,
@@ -186,7 +199,7 @@ function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) 
         y,
         cw - 6,
         ch,
-        (o.card.rank === "JK" ? "ジョーカー" : o.id) +
+        (o.card.rank === "JK" ? "ジョーカー" + o.id.slice(5) : o.id) +
           (o.held
             ? " 手札"
             : o.dealt
@@ -214,7 +227,7 @@ function factionTracks(
 ) {
   const colors = ["#314760", "#803e3c", "#345b46", "#5f4267", "#3f6263"];
   text(c, "影響力", 485, 319, 22, "#664f31");
-  ["支援", "外交", "2 VP", "3 VP"].forEach((heading, i) =>
+  ["支援 +" + supportIncome + "G", "外交", "2 VP", "3 VP"].forEach((heading, i) =>
     text(c, heading, 780 + i * 150, 319, 22, "#664f31"),
   );
   factions.forEach((name, f) => {
@@ -252,8 +265,11 @@ function factionTracks(
   footer(c, "同盟は影響力4以上で獲得。首位の保持中は +2 VP");
 }
 function drawStrategy(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout, group: number) {
+  // Economy and points, then rules and skills, then four spaces for each faction.
   const all = strategyOffers(s),
-    sets = [all.slice(0, 6), all.slice(6, 14), all.slice(14)],
+    rules = all.findIndex((o) => o.rule),
+    support = all.findIndex((o) => o.id === "support0"),
+    sets = [all.slice(0, rules), all.slice(rules, support), all.slice(support)],
     offers = sets[group];
   groups.forEach((name, i) => {
     const tw = layout.portrait ? 232 : 273;
@@ -272,7 +288,7 @@ function drawStrategy(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout
   });
   if (group === 2) {
     if (layout.portrait) {
-      ["支援", "外交", "2 VP", "3 VP"].forEach((n, i) =>
+      ["支援 +" + supportIncome + "G", "外交", "2 VP", "3 VP"].forEach((n, i) =>
         text(c, n, 297 + i * 126, 320, 21, "#675233"),
       );
       factions.forEach((name, f) => {
@@ -396,7 +412,8 @@ function drawMatch(
   const mid = layout.width / 2;
   const match = matchOf(s);
   c.drawImage(felt, 0, 0, layout.width, boardDepth);
-  text(c, "D A I F U G O", mid, 98, 38, "#ddc68c");
+  text(c, "D A I F U G O", mid, 92, 38, "#ddc68c");
+  text(c, contestLine(s), mid, 130, layout.portrait ? 19 : 22, "#cdb98a");
   const top = clearing?.top ?? match.top?.cards ?? [],
     pile = clearing?.pile ?? trickCards(match);
   const effects = (clearing?.effects ?? match.lastEffects ?? []).map((id) => effectNames[id]);
@@ -444,7 +461,6 @@ function drawMatch(
     match.revolution ? "革命中" : "通常",
     match.back && "11バック",
     match.lock && "縛り " + match.lock,
-    match.direction === 1 ? "時計回り" : "反時計回り",
   ];
   text(
     c,

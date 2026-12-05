@@ -3,13 +3,14 @@ import type {
   GameState,
   Match,
   Play,
+  Rank,
   Rule,
   Skill,
   TableEffect,
   TableState,
 } from "./model.ts";
 import { ranks } from "./market.ts";
-import { skills, prizes } from "./economy.ts";
+import { gainInfluence, skills } from "./economy.ts";
 
 const key = (card: Card) => (card.rank === "JK" ? -1 : ranks.indexOf(card.rank));
 const signature = (cards: Card[]) =>
@@ -30,13 +31,12 @@ export function matchStart(s: GameState): void {
     lock: null,
     back: false,
     revolution: false,
-    direction: 1,
     ranking: [],
     discard: [],
     trickStart: 0,
   };
   s.phase = "match";
-  s.active = s.order[0];
+  s.active = s.lead ?? s.order[0];
 }
 // Previous plays already live in discard. Keep only a boundary for the current trick.
 export function trickCards(m: Match | null): Card[] {
@@ -50,6 +50,7 @@ export function tableEffects(m: Match, rules: Rule[], cards: Card[], kind: Play[
     effects.push("revolution");
   if (m.top && !m.lock && rules.includes("lock") && signature(m.top.cards) === signature(cards))
     effects.push("lock");
+  if (kind === "set" && cards[0].rank === "J") effects.push("back");
   return effects;
 }
 function combinations(group: Card[]) {
@@ -93,9 +94,9 @@ export function legalPlays(hand: Card[], m: Match, rules: Rule[]) {
     }
   return choices;
 }
-function seats(s: GameState, from: number) {
-  const { direction } = matchOf(s);
-  return Array.from({ length: 4 }, (_, i) => (from + (i + 1) * direction + 8) % 4);
+// The other seats in turn order, starting after the given one and ending with it.
+function seats(from: number) {
+  return Array.from({ length: 4 }, (_, i) => (from + i + 1) % 4);
 }
 function clearTable(s: GameState) {
   const m = matchOf(s);
@@ -108,11 +109,13 @@ function clearTable(s: GameState) {
   m.passed = [];
   s.active = s.players[m.last].hand.length
     ? m.last
-    : seats(s, m.last).find((i) => s.players[i].hand.length)!;
+    : seats(m.last).find((i) => s.players[i].hand.length)!;
 }
 function settle(s: GameState) {
   const m = matchOf(s);
-  m.ranking.push(s.players.findIndex((p) => p.hand.length));
+  // The last place goes to whoever has not finished, even if a Q bomber emptied every hand.
+  m.ranking.push([0, 1, 2, 3].find((i) => !m.ranking.includes(i))!);
+  const { prizes, faction } = s.contest;
   s.receipts = m.ranking.map((id, rank) => {
     const p = s.players[id];
     p.streak = rank ? p.streak + 1 : 0;
@@ -120,49 +123,70 @@ function settle(s: GameState) {
     p.gold += prizes[rank] + bonus;
     return { id, base: prizes[rank], bonus };
   });
+  if (faction !== undefined) gainInfluence(s, m.ranking[0], faction);
   s.phase = "settlement";
   s.active = 0;
 }
-export function resolvePlay(s: GameState, play: Play | null, skill?: Skill, gift?: string) {
+export function resolvePlay(
+  s: GameState,
+  play: Play | null,
+  skill?: Skill,
+  chosen: string[] = [],
+  call?: Rank,
+) {
   const m = matchOf(s),
     id = s.active,
     p = s.players[id],
     previous = m.top;
+  // Players who run out of cards finish in seat order from the one who played.
+  const finish = (ids: number[]) => {
+    for (const i of ids)
+      if (!s.players[i].hand.length && !m.ranking.includes(i) && m.ranking.length < 3)
+        m.ranking.push(i);
+  };
   if (!play) m.passed.push(id);
   else {
     const effects = tableEffects(m, s.rules, play.cards, play.kind);
     if (previous) m.discard.push(...previous.cards);
-    m.lastEffects = skill && (skill !== "7" || gift) ? [skill, ...effects] : effects;
+    m.lastEffects = skill ? [skill, ...effects] : effects;
     m.top = play;
     m.last = id;
     p.hand = p.hand.filter((c) => !play.cards.some((x) => x.id === c.id));
     if (effects.includes("lock")) m.lock = signature(play.cards);
     if (effects.includes("revolution")) m.revolution = !m.revolution;
-    if (skill === "J") m.back = !m.back;
-    if (skill === "9") m.direction *= -1;
-    if (skill === "7" && gift) {
-      const index = p.hand.findIndex((c) => c.id === gift);
-      s.players[seats(s, id).find((i) => i !== id && s.players[i].hand.length)!].hand.push(
-        ...p.hand.splice(index, 1),
-      );
+    if (effects.includes("back")) m.back = !m.back;
+    const picked = p.hand.filter((c) => chosen.includes(c.id));
+    // Thrown-away cards join the discard below the current trick, which stays as played.
+    const dump = (cards: Card[]) => {
+      m.discard.splice(m.trickStart, 0, ...cards);
+      m.trickStart += cards.length;
+    };
+    if (skill === "7" && picked.length) {
+      p.hand = p.hand.filter((c) => !chosen.includes(c.id));
+      s.players[seats(id).find((i) => i !== id && s.players[i].hand.length)!].hand.push(...picked);
     }
-    if (!p.hand.length) m.ranking.push(id);
+    if (skill === "10" && picked.length) {
+      p.hand = p.hand.filter((c) => !chosen.includes(c.id));
+      dump(picked);
+    }
+    if (skill === "Q" && call)
+      for (const q of s.players) {
+        dump(q.hand.filter((c) => c.rank === call));
+        q.hand = q.hand.filter((c) => c.rank !== call);
+      }
+    finish([id, ...seats(id)]);
   }
   if (m.ranking.length === 3) settle(s);
   else {
-    const next = seats(s, id).filter(
+    const next = seats(id).filter(
       (i) => i !== m.last && s.players[i].hand.length && !m.passed.includes(i),
     );
-    if (
-      !next.length ||
-      skill === "8" ||
-      (play && previous?.cards[0].rank === "JK") ||
-      (skill === "5" && next.length === 1)
-    )
-      clearTable(s);
-    else s.active = next[skill === "5" ? 1 : 0];
+    if (!next.length || skill === "8" || (play && previous?.cards[0].rank === "JK")) clearTable(s);
+    else s.active = next[0];
   }
   return play
-    ? play.cards.map((c) => c.id).join(" ") + (skill ? "・" + skills[skill] : "")
+    ? play.cards.map((c) => c.id).join(" ") +
+        (skill ? "・" + skills[skill] : "") +
+        (skill === "Q" && call ? "（" + call + "）" : "")
     : "パス";
 }

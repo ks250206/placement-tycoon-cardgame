@@ -115,7 +115,7 @@ await test("王党派の契約は最初のK・A・2を割り引き、KとAは0G�
   assert.ok(king || two);
 });
 
-await test("山に残ったジョーカーは4Gで売り、前の試合の1位は買えない", () => {
+await test("山に残ったジョーカーは3Gで売り、前の試合の1位は買えない", () => {
   let s = start();
   // Make sure one joker is in the deck.
   const owner = s.players.find((p) => p.hand.some((c) => c.id === "jokerI"));

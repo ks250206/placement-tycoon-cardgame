@@ -1,5 +1,5 @@
 import type { PointerEvent } from "react";
-import type { Action, LegalAction, PlayerView, PlayAction } from "./model.ts";
+import type { Action, LegalAction, PlayerView, PlayAction, Skill } from "./model.ts";
 import type { BoardModel, Command, Page, Tableau, Target } from "./board/types.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { controls, effectHints, phases, turnName, sameSet } from "./board/presentation.ts";
@@ -76,12 +76,31 @@ export default function BoardTable({
   const [page, setPage] = useState<Page | null>(null),
     [index, setIndex] = useState(0);
   const [selection, setSelection] = useState<{ game: PlayerView; ids: string[] } | null>(null),
-    [giftState, setGiftState] = useState<PlayerView | null>(null),
+    [choiceState, setChoiceState] = useState<{
+      game: PlayerView;
+      skill: Skill;
+      chosen: string[];
+    } | null>(null),
     [buyState, setBuyState] = useState<{ game: PlayerView; id: string } | null>(null),
     [inspected, setInspected] = useState<string | null>(null);
   const selected = selection && selection.game === game ? selection.ids : empty,
-    gift = Boolean(game && giftState === game),
     buying = buyState && buyState.game === game ? buyState.id : null;
+  // The skill variants of the selected set, for the choice of cards or rank they need.
+  const variants = useMemo(
+    () =>
+      options.filter(
+        (a): a is PlayAction & { label: string } =>
+          a.type === "play" && !!a.skill && sameSet(a.ids, selected),
+      ),
+    [options, selected],
+  );
+  const choice = useMemo(() => {
+    if (!choiceState || choiceState.game !== game) return null;
+    const own = variants.filter((a) => a.skill === choiceState.skill);
+    return own.length
+      ? { skill: choiceState.skill, need: own[0].chosen?.length ?? 1, chosen: choiceState.chosen }
+      : null;
+  }, [choiceState, game, variants]);
   const model = useMemo<BoardModel | null>(
     () =>
       game && {
@@ -93,18 +112,13 @@ export default function BoardTable({
         fast,
         sound,
         selected,
-        gift,
+        choice,
         buying,
         inspected,
         options,
-        buttons: controls(game, options, selected, gift, buying),
+        buttons: controls(game, options, selected, choice, buying),
         effects: effectHints(game, options, selected),
-        gifts: gift
-          ? options.filter(
-              (a): a is PlayAction & { label: string } =>
-                a.type === "play" && !!a.gift && sameSet(a.ids, selected),
-            )
-          : [],
+        variants: choice ? variants.filter((a) => a.skill === choice.skill) : [],
         swaps: buying
           ? options.filter(
               (a): a is Extract<LegalAction, { type: "reserve" }> =>
@@ -112,7 +126,22 @@ export default function BoardTable({
             )
           : [],
       },
-    [game, options, flat, zoom, group, page, index, fast, sound, selected, gift, buying, inspected],
+    [
+      game,
+      options,
+      flat,
+      zoom,
+      group,
+      page,
+      index,
+      fast,
+      sound,
+      selected,
+      choice,
+      variants,
+      buying,
+      inspected,
+    ],
   );
   useEffect(() => {
     let live = true;
@@ -167,7 +196,7 @@ export default function BoardTable({
     if (e.altKey || e.ctrlKey || e.metaKey || status !== "ready") return;
     if (e.key === "Escape") {
       if (page) open(null);
-      else if (gift) activate({ ui: "cancelGift" });
+      else if (choice) activate({ ui: "cancelSkill" });
       else if (buying) activate({ ui: "cancelBuy" });
       else if (selected.length) activate({ ui: "clear" });
       else if (inspected) setInspected(null);
@@ -181,7 +210,7 @@ export default function BoardTable({
         ({ primary, command: c }) =>
           primary &&
           (("type" in c && (c.type === "play" || c.type === "continue")) ||
-            ("ui" in c && c.ui === "gift")),
+            ("ui" in c && c.ui === "skill")),
       );
       if (primary) {
         e.preventDefault();
@@ -207,6 +236,23 @@ export default function BoardTable({
     }
     if ("pick" in cmd) {
       if (!game) return;
+      if (choice && choiceState) {
+        if (choice.skill === "Q") {
+          // A Q bomber calls the rank of the hand card picked.
+          const rank = game.players[0].hand.find((c) => c.id === cmd.pick)?.rank;
+          const call = variants.find((a) => a.skill === "Q" && a.call === rank);
+          if (call) {
+            setChoiceState(null);
+            choose(call);
+          }
+          return;
+        }
+        const chosen = choice.chosen.includes(cmd.pick)
+          ? choice.chosen.filter((id) => id !== cmd.pick)
+          : [...choice.chosen, cmd.pick].slice(-choice.need);
+        setChoiceState({ ...choiceState, chosen });
+        return;
+      }
       const ids = selected.includes(cmd.pick)
         ? selected.filter((id) => id !== cmd.pick)
         : game.phase === "scout"
@@ -256,11 +302,11 @@ export default function BoardTable({
       case "clear":
         setSelection(null);
         break;
-      case "gift":
-        setGiftState(game);
+      case "skill":
+        if (game) setChoiceState({ game, skill: cmd.skill, chosen: [] });
         break;
-      case "cancelGift":
-        setGiftState(null);
+      case "cancelSkill":
+        setChoiceState(null);
         break;
       case "buy":
         if (game) setBuyState({ game, id: cmd.id });

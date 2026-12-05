@@ -52,7 +52,7 @@ function App() {
   function save() {
     if (!game) return;
     const url = URL.createObjectURL(
-      new Blob([JSON.stringify({ version: 3, seed: game.seed, actions: history })], {
+      new Blob([JSON.stringify({ version: 4, seed: game.seed, actions: history })], {
         type: "application/json",
       }),
     );

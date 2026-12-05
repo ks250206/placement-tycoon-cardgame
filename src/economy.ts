@@ -20,13 +20,12 @@ export interface StrategyOffer {
 export const factions = ["王党派", "革命派", "商業ギルド", "技能ギルド", "諜報組織"];
 export const skills: Record<Skill, string> = {
   8: "8切り",
-  J: "11バック",
   7: "7渡し",
-  5: "5スキップ",
-  9: "9リバース",
+  10: "10捨て",
+  Q: "Qボンバー",
 };
 export const rules: Record<Rule, string> = { run: "階段", lock: "縛り", revolution: "革命あり" };
-export const prizes = [20, 12, 10, 8];
+export const supportIncome = 2;
 export const score = (s: TableState, id: number) =>
   s.players[id].vp + 2 * s.allies.filter((a) => a === id).length;
 export const level = (p: Player, f: number) => (p.contract === f ? p.level : 0);
@@ -114,13 +113,13 @@ export function strategyOffers(s: TableState) {
     ["lock", 1],
     ["revolution", 3],
   ] as const)
-    add(rule, rules[rule], discount(s, p, 1, cost), { category: 1, rule });
+    // A shared rule also wins influence with the revolutionaries and the lead of the match.
+    add(rule, rules[rule], discount(s, p, 1, cost), { category: 1, rule, f: 1 });
   for (const [skill, cost] of [
-    ["5", 3],
     ["7", 5],
     ["8", 10],
-    ["9", 3],
-    ["J", 3],
+    ["10", 5],
+    ["Q", 3],
   ] as const)
     add(
       "skill" + skill,
@@ -132,7 +131,8 @@ export function strategyOffers(s: TableState) {
   factions.forEach((name, f) => {
     const influence = p.influence[f],
       cost = influence < 2 ? 4 : influence < 4 ? 6 : 8;
-    add("support" + f, name + "支援", cost, { f });
+    // Support is paid back in part on the spot; diplomacy, open to every faction, is not.
+    add("support" + f, name + "支援", cost, { f, income: supportIncome });
     add("diplomacy" + f, name + "外交", cost + 3, { f, space: "diplomacy", capacity: 2 });
     for (const [points, price, need] of [
       [2, 12, 3],
@@ -149,6 +149,17 @@ export function strategyOffers(s: TableState) {
   return offers;
 }
 
+// One more influence, taking the alliance at 4 from a holder with less. Returns the log note.
+export function gainInfluence(s: GameState, id: number, f: number) {
+  const p = s.players[id],
+    owner = s.allies[f];
+  p.influence[f]++;
+  if (p.influence[f] >= 4 && (owner === null || p.influence[f] > s.players[owner].influence[f])) {
+    s.allies[f] = id;
+    return "・同盟獲得 +2VP" + (owner !== null ? "（" + s.players[owner].name + " −2VP）" : "");
+  }
+  return "";
+}
 export function place(s: GameState, offer: StrategyOffer) {
   const id = s.active,
     p = s.players[id];
@@ -162,17 +173,8 @@ export function place(s: GameState, offer: StrategyOffer) {
   if (offer.rule) s.rules.push(offer.rule);
   if (offer.skill) p.skills.push(offer.skill);
   if (offer.points) p.vp += offer.points;
-  let alliance = "";
-  if (offer.f !== undefined) {
-    const f = offer.f,
-      owner = s.allies[f];
-    p.influence[f]++;
-    if (p.influence[f] >= 4 && (owner === null || p.influence[f] > s.players[owner].influence[f])) {
-      s.allies[f] = id;
-      alliance =
-        "・同盟獲得 +2VP" + (owner !== null ? "（" + s.players[owner].name + " −2VP）" : "");
-    }
-  }
+  if (offer.rule) s.lead = id;
+  const alliance = offer.f === undefined ? "" : gainInfluence(s, id, offer.f);
   return (
     offer.label +
     " −" +

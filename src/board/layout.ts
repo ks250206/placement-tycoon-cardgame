@@ -16,6 +16,7 @@ const titles = {
   equip: ["Skill Loadout", "スキル装備"],
   match: ["Daifugo", "大富豪の場"],
   settlement: ["Match Rewards", "順位賞金の精算"],
+  final: ["Final Placement", "最後の賞金で得点"],
   finished: ["Final Scores", "最終得点"],
 };
 const boardWidth = 1400,
@@ -104,12 +105,12 @@ function target(
 }
 function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) {
   const order = ranks,
-    rows = ["♠", "♥", "♦", "♣"];
+    rows = ["♠", "♥", "♦", "♣", "★"];
   const grid = marketOffers(s),
     cw = layout.portrait ? 54 : 92,
-    ch = layout.portrait ? 98 : 89,
+    ch = 78,
     left = layout.portrait ? 52 : 120,
-    top = 310;
+    top = 306;
   order.forEach((r, i) => {
     const x = left + i * cw;
     box(c, x, 234, cw - 6, 58, 7, "#374047", "#a38152", 2);
@@ -123,12 +124,15 @@ function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) 
     );
   });
   rows.forEach((suit, row) => {
-    const y = top + row * (ch + 9),
-      ink = ["♥", "♦"].includes(suit) ? "#9b3c35" : "#29383a";
+    const y = top + row * (ch + 8),
+      ink = ["♥", "♦"].includes(suit) ? "#9b3c35" : suit === "★" ? "#5b3f8a" : "#29383a";
     text(c, suit, layout.portrait ? 30 : 74, y + ch / 2, layout.portrait ? 30 : 42, ink);
     order.forEach((r, col) => {
+      // The two jokers sit under the A and the 2, the strongest end of the market.
+      const id = suit === "★" ? (col >= 11 ? (col === 11 ? "jokerI" : "jokerII") : null) : suit + r;
+      if (!id) return;
       const x = left + col * cw,
-        o = grid.find((o) => o.id === suit + r)!,
+        o = grid.find((o) => o.id === id)!,
         owner = s.players.findIndex((p) => p.name === o.owner);
       // Bought cards show the buyer's piece; dealt cards are out of the market.
       tile(
@@ -148,13 +152,14 @@ function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) 
                 : "#d7c9ab",
       );
       if (owner >= 0) {
-        shadow(c, x + cw / 2, y + 49, cw * 0.42, 23);
-        addPiece(layout, x + (cw - 6) / 2, y + 55, {
+        shadow(c, x + cw / 2, y + 44, cw * 0.42, 21);
+        addPiece(layout, x + (cw - 6) / 2, y + 48, {
           type: "worker",
           seat: owner,
-          size: layout.portrait ? 43 : 70,
+          size: layout.portrait ? 40 : 62,
         });
-      } else text(c, suit, x + (cw - 6) / 2, y + 30, 40, ink);
+      } else
+        text(c, suit === "★" ? "JK" : suit, x + (cw - 6) / 2, y + 27, suit === "★" ? 28 : 36, ink);
       text(
         c,
         owner >= 0
@@ -165,10 +170,14 @@ function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) 
               ? layout.portrait
                 ? "済"
                 : "配布済"
-              : o.cost + " G",
+              : o.barred
+                ? layout.portrait
+                  ? "不可"
+                  : "1位不可"
+                : o.cost + " G",
         x + (cw - 6) / 2,
-        y + 68,
-        layout.portrait ? 20 : 22,
+        y + 60,
+        layout.portrait ? 19 : 21,
         "#675033",
       );
       target(
@@ -177,7 +186,14 @@ function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) 
         y,
         cw - 6,
         ch,
-        o.id + (o.held ? " 手札" : o.dealt ? " 配布済" : " " + o.cost + "Gで確保"),
+        (o.card.rank === "JK" ? "ジョーカー" : o.id) +
+          (o.held
+            ? " 手札"
+            : o.dealt
+              ? " 配布済"
+              : o.barred
+                ? " 前の試合の1位は確保不可"
+                : " " + o.cost + "Gで確保"),
         { ui: "buy", id: o.id },
         !o.enabled,
       );
@@ -563,7 +579,7 @@ export function centerBoard(
     if (s.phase === "match") return drawMatch(c, s, layout, clearing);
     title(c, s);
     if (s.phase === "market") drawMarket(c, s, layout);
-    else if (s.phase === "strategy") drawStrategy(c, s, layout, group);
+    else if (s.phase === "strategy" || s.phase === "final") drawStrategy(c, s, layout, group);
     else if (["dealt", "scout", "equip"].includes(s.phase)) drawHand(c, s, layout, selected);
     else if (s.phase === "contract") {
       factions.forEach((f, i) => {

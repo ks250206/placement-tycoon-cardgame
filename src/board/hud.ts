@@ -414,7 +414,11 @@ function hint(s: PlayerView, ui: BoardModel): string {
   if (s.phase === "settlement") return "順位賞金と連敗ボーナス";
   if (s.active !== 0) return s.players[s.active].name + " が考えています";
   if (ui.gift) return "7渡し  ·  渡す手札を1枚選択";
-  if (ui.buying) return ui.buying + " を確保  ·  山へ戻す手札を1枚選択";
+  if (ui.buying)
+    return (
+      (ui.buying.startsWith("joker") ? "ジョーカー" : ui.buying) +
+      " を確保  ·  山へ戻す手札を1枚選択"
+    );
   if (s.phase === "match") {
     if (ui.selected.length) {
       const names = [...new Set(ui.selected.flatMap((id) => ui.effects.get(id) ?? []))];
@@ -436,6 +440,7 @@ function hint(s: PlayerView, ui: BoardModel): string {
     scout: "交換する手札を1枚選択",
     equip: "この試合の技能を選択",
     contract: "主契約する派閥を選択",
+    final: "最後の賞金で得点マスを選択",
   }[s.phase];
 }
 export function footer(
@@ -482,7 +487,7 @@ const help = [
   "大富豪では同じ枚数・種類でより強い札を重ねます。パスすると場が流れるまで待機します。",
   "光る手札は効果を使える組み合わせに含まれます。個人技能は対応する数字の組だけで発動します。通常の提出も選べます。",
   "装備中の技能は上の4席に表示されます。席を押すと、所有技能や確保札も確認できます。",
-  "試合の順位賞金は次回へ持ち越します。VPは配置と同盟で獲得します。",
+  "試合の順位賞金は次回へ持ち越します。VPは配置と同盟で獲得します。最終ラウンドの得点マスは、最後の試合の後に順位順で開きます。",
 ];
 function pageCopy(page: Page, s: PlayerView): [string, string[]] {
   if (page === "help") return ["遊び方", help];

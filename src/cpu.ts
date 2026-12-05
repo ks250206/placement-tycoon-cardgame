@@ -35,6 +35,7 @@ export function cpuAction(s: TableState): Action | undefined {
     case "scout":
       return scout(s, opts);
     case "strategy":
+    case "final":
       return strategy(s, opts);
     case "equip":
       return equip(s, opts);
@@ -381,7 +382,7 @@ const leadValue = 4,
 // the card whose loss costs the least: the weakest single, whose group goes with it.
 function market(s: TableState, opts: LegalAction[]): Action {
   const p = s.players[s.active];
-  if (s.round === s.rounds || p.workers <= keepWorkers) return pass;
+  if (p.workers <= keepWorkers) return pass;
   const count = (rank: string) => p.hand.filter((c) => c.rank === rank).length;
   const worth = (c: Card) => (c.rank === "JK" ? jokerWeight : rankWeight[key(c)]);
   const win = prizes[0] - (prizes[1] + prizes[2] + prizes[3]) / 3 + leadValue;
@@ -394,7 +395,9 @@ function market(s: TableState, opts: LegalAction[]): Action {
     // Swapping within one rank changes no group; otherwise the new rank may open a group and
     // the card given up may close one.
     const same = out.rank === o.card.rank;
-    const gained = worth(o.card) + (same || count(o.card.rank) ? 0 : groupWeight);
+    // A joker is always a play of its own.
+    const grouped = o.card.rank !== "JK" && count(o.card.rank) > 0;
+    const gained = worth(o.card) + (same || grouped ? 0 : groupWeight);
     const lost =
       worth(out) + (!same && out.rank !== "JK" && count(out.rank) === 1 ? groupWeight : 0);
     const net = (gained - lost) * win - o.cost - workerValue;
@@ -413,6 +416,16 @@ function strategy(s: TableState, opts: LegalAction[]): Action {
   );
   const find = (id: string) => enabled.find((o) => o.id === id);
   const choose = (o: StrategyOffer) => ({ type: "place", id: o.id }) as const;
+  // In the last round the point spaces open only after the match. Keep a worker for each
+  // purchase the gold and the coming prize should pay for, and spend the rest on alliances
+  // and the bank.
+  if (left === 0 && s.phase === "strategy") {
+    const keep = Math.min(3, Math.floor((p.gold + 12) / 8));
+    const step = bestPoints(s, enabled);
+    if (step && p.workers > 1) return choose(step);
+    const bank = find("bank");
+    return bank && p.workers > keep ? choose(bank) : pass;
+  }
   // Before the last round: dividends first, then the factions that open point spaces.
   if (left > 0) {
     const invest = find("invest");

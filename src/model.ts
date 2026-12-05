@@ -14,6 +14,8 @@ export type Phase =
   | "equip"
   | "match"
   | "settlement"
+  // After the last match: the workers still standing buy points, in match order.
+  | "final"
   | "finished";
 export interface MarketCard {
   id: string;
@@ -54,7 +56,7 @@ export interface Player {
   level: number;
   skills: Skill[];
   equipped: Skill[];
-  reserved: MarketCard[];
+  reserved: Card[];
   hand: Card[];
   passed: boolean;
   uses: number[];

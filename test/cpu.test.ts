@@ -93,7 +93,9 @@ function strategyTable(round: number) {
   return s;
 }
 await test("最終盤は手持ちの金で最も多くの点を取る組み合わせから置き、同盟も点として数える", () => {
+  // The point spaces of the last round open in the final placement, after the match.
   const s = strategyTable(15);
+  s.phase = "final";
   s.players[0].gold = 31;
   const a = decide(s);
   assert.deepEqual(a, { type: "place", id: "vp2" });
@@ -138,8 +140,20 @@ await test("見えている手札と組になる札を買い、組にならな�
   assert.ok(a?.type === "reserve");
   assert.ok(hand.some((id) => card(id).rank === card(a.id).rank));
   assert.equal(a.out, "♥4");
-  // In the last round the prize can no longer be spent, so nothing is bought.
-  assert.deepEqual(decide(marketTable(hand, 15)), { type: "pass" });
+  // The last workers are kept for the strategy phase.
+  const short = marketTable(hand);
+  short.players[0].workers = 3;
+  assert.deepEqual(decide(short), { type: "pass" });
+});
+
+await test("最終ラウンドの戦略配置では、最後の賞金で得点するワーカーを残す", () => {
+  const s = strategyTable(15);
+  s.players[0].gold = 20;
+  // 20G and a prize of about 12G pay for about four purchases; at most three workers stay.
+  s.players[0].workers = 4;
+  assert.deepEqual(decide(s), { type: "place", id: "bank" });
+  s.players[0].workers = 3;
+  assert.deepEqual(decide(s), { type: "pass" });
 });
 
 await test("8切りは、ほかに持っている人が1人以下のときに買う", () => {

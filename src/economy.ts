@@ -1,5 +1,5 @@
 import type { GameState, Player, Rule, Skill, TableState } from "./model.ts";
-import { cards, handSize } from "./market.ts";
+import { handSize, jokerPrice, wares } from "./market.ts";
 
 export interface StrategyOffer {
   id: string;
@@ -42,9 +42,12 @@ function discount(s: TableState, p: Player, category: number, cost: number) {
 export function marketOffers(s: TableState) {
   const p = s.players[s.active];
   const stock = new Set(s.stock);
-  return cards.map((card) => {
+  // The winner of the last match, who places first, may not buy a joker.
+  const barred = s.round > 1 && s.order[0] === s.active;
+  return wares.map((card) => {
     const royal = ["K", "A", "2"].includes(card.rank);
-    const cost = royal ? discount(s, p, 0, card.price) : card.price;
+    const price = card.rank === "JK" ? jokerPrice : card.price;
+    const cost = royal ? discount(s, p, 0, price) : price;
     const owner = s.players.find((q) => q.reserved.some((c) => c.id === card.id));
     return {
       id: card.id,
@@ -55,7 +58,9 @@ export function marketOffers(s: TableState) {
       held: !owner && p.hand.some((c) => c.id === card.id),
       dealt: !owner && !stock.has(card.id),
       royal,
+      barred: card.rank === "JK" && barred,
       enabled:
+        !(card.rank === "JK" && barred) &&
         stock.has(card.id) &&
         p.workers > 0 &&
         p.gold >= cost &&
@@ -82,6 +87,10 @@ export function strategyOffers(s: TableState) {
   ) {
     const { space = id, capacity = 1 } = details;
     const used = s.occupied[space]?.length || 0;
+    // In the last round the point spaces wait for the final placement, which offers nothing else.
+    const open = details.points
+      ? !(s.phase === "strategy" && s.round === s.rounds)
+      : s.phase !== "final";
     offers.push({
       id,
       label,
@@ -90,28 +99,28 @@ export function strategyOffers(s: TableState) {
       capacity,
       used,
       ...details,
-      enabled: p.workers > 0 && p.gold >= cost && used < capacity && eligible,
+      enabled: p.workers > 0 && p.gold >= cost && used < capacity && eligible && open,
     });
   }
   const bank = 4 + Number(s.shared[2]) + (!p.uses[2] ? Math.min(2, level(p, 2)) : 0);
   add("bank", "銀行", 0, { capacity: 2, income: bank, category: 2 });
   add("invest", "投資", [8, 12, 16][p.investments] ?? 16, { capacity: 2 }, p.investments < 3);
-  add("worker", "増員", p.totalWorkers === 5 ? 12 : 20, {}, p.totalWorkers < 7 && !p.upgrade);
+  add("worker", "増員", p.totalWorkers === 5 ? 6 : 10, {}, p.totalWorkers < 7 && !p.upgrade);
   [7, 15, 24].forEach((cost, i) =>
     add("vp" + i, "一般VP・" + ["小", "中", "大"][i], cost, { points: i + 1 }),
   );
   for (const [rule, cost] of [
-    ["run", 4],
-    ["lock", 3],
-    ["revolution", 6],
+    ["run", 2],
+    ["lock", 1],
+    ["revolution", 3],
   ] as const)
     add(rule, rules[rule], discount(s, p, 1, cost), { category: 1, rule });
   for (const [skill, cost] of [
-    ["5", 6],
-    ["7", 8],
+    ["5", 3],
+    ["7", 5],
     ["8", 10],
-    ["9", 6],
-    ["J", 8],
+    ["9", 3],
+    ["J", 3],
   ] as const)
     add(
       "skill" + skill,

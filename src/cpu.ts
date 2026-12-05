@@ -431,13 +431,20 @@ function strategy(s: TableState, opts: LegalAction[]): Action {
   return o ? choose(o) : pass;
 }
 
-// The factions with the most own influence and the least from rivals. The commerce guild
-// breaks ties, since its contract raises the bank's income.
+// The factions to raise to influence 3. Own influence counts most, then how far rivals are
+// ahead and how many of them have started there, so that CPUs do not all crowd the same
+// support spaces in the first rounds. Contracts worth having break near ties, and each seat
+// breaks exact ties in its own order.
 function factionTargets(s: TableState, p: Player) {
+  const seat = s.players.indexOf(p),
+    others = s.players.filter((q) => q !== p);
+  const perk = [0.3, 0, 0.5, 0, 0.6];
   return [0, 1, 2, 3, 4]
     .map((f) => {
-      const rival = Math.max(...s.players.filter((q) => q !== p).map((q) => q.influence[f]));
-      return { f, score: p.influence[f] * 2 - rival + (f === 2 ? 0.5 : 0) };
+      const rival = Math.max(...others.map((q) => q.influence[f]));
+      const crowd = others.filter((q) => q.influence[f] > 0).length;
+      const tie = ((f - seat * 2 + 10) % 5) * 0.05;
+      return { f, score: p.influence[f] * 2 - rival - 0.5 * crowd + perk[f] + tie };
     })
     .sort((a, b) => b.score - a.score)
     .slice(0, factionCount)

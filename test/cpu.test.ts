@@ -1,0 +1,164 @@
+import type { Action, Card, GameState, PlayerView, Skill } from "../src/model.ts";
+import test from "node:test";
+import assert from "node:assert/strict";
+import { newGame, transition, playerView, cpuAction } from "../src/game.ts";
+import { score, strategyOffers } from "../src/economy.ts";
+import { cards } from "../src/market.ts";
+import { matchStart } from "../src/match.ts";
+
+const card = (id: string): Card => cards.find((c) => c.id === id) ?? { id, rank: "JK", suit: "★" };
+function table(hands: string[][], equipped: Skill[] = [], rules: GameState["rules"] = []) {
+  const s = newGame(1);
+  s.order = [0, 1, 2, 3];
+  s.players.forEach((p, i) => {
+    p.hand = hands[i].map(card);
+    p.equipped = equipped;
+  });
+  s.rules = rules;
+  matchStart(s);
+  s.active = 0;
+  return s;
+}
+// The CPU may hand back the labelled legal action; compare only what the game applies.
+const decide = (s: GameState) => {
+  const a = cpuAction(playerView(s, s.active));
+  if (!a) return a;
+  const { label: _label, ...rest } = a;
+  return rest as Action;
+};
+const ids = (a: Action | undefined) => (a?.type === "play" ? a.ids.slice().sort() : a?.type);
+
+await test("場を取れば出し切れるなら勝ち札を使い、出し切れる手はまとめて出す", () => {
+  let s = table([["♠5", "♥5"], ["♦9"], ["♣9"], ["♥9"]]);
+  assert.deepEqual(ids(decide(s)), ["♠5", "♥5"]);
+  s = table([["jokerI", "♠4"], ["♦10", "♦J"], ["♣9"], ["♥9"]]);
+  s.active = 1;
+  s = transition(s, { type: "play", ids: ["♦10"] });
+  s.active = 0;
+  assert.deepEqual(ids(decide(s)), ["jokerI"]);
+});
+
+await test("返すときはペアを崩さず最も弱い札で返し、勝ち札は温存する", () => {
+  const others = [
+    ["♣6", "♦3", "♦4"],
+    ["♣9", "♣10", "♣J"],
+    ["♥8", "♥10", "♥J"],
+  ];
+  let s = table([["♠7", "♥9", "♦9", "♠K", "jokerI", "♣4", "♦5"], ...others]);
+  s.active = 1;
+  s = transition(s, { type: "play", ids: ["♣6"] });
+  s.active = 0;
+  assert.deepEqual(ids(decide(s)), ["♠7"]);
+  // A lead starts from the weakest card that is not a winner.
+  s = table([["♠K", "jokerI", "♣4", "♦9"], ...others]);
+  assert.deepEqual(ids(decide(s)), ["♣4"]);
+});
+
+await test("7渡しでは組にならない最も弱い札を渡す", () => {
+  let s = table([["♠7", "♣4", "♦Q", "♥Q", "♠K"], ["♣5", "♦3"], ["♣9"], ["♥8"]], ["7"]);
+  s.active = 1;
+  s = transition(s, { type: "play", ids: ["♣5"] });
+  s.active = 0;
+  const a = decide(s);
+  assert.ok(a?.type === "play");
+  assert.deepEqual(a.ids, ["♠7"]);
+  assert.equal(a.skill, "7");
+  assert.equal(a.gift, "♣4");
+});
+
+await test("手札が弱いときだけ4枚出しで革命を起こす", () => {
+  const others = [
+    ["♦K", "♦J"],
+    ["♣K", "♣J"],
+    ["♥K", "♥J"],
+  ];
+  const weak = table([["♠6", "♥6", "♣6", "♦6", "♠3", "♥4", "♣5"], ...others], [], ["revolution"]);
+  assert.deepEqual(ids(decide(weak)), ["♠6", "♥6", "♣6", "♦6"].sort());
+  const strong = table(
+    [["♠6", "♥6", "♣6", "♦6", "♠A", "♥K", "♣Q", "♦3"], ...others],
+    [],
+    ["revolution"],
+  );
+  const a = decide(strong);
+  assert.ok(a?.type === "play");
+  assert.notEqual(a.ids.length, 4);
+});
+
+function strategyTable(round: number) {
+  const s = newGame(1);
+  s.phase = "strategy";
+  s.round = round;
+  s.order = [0, 1, 2, 3];
+  s.active = 0;
+  return s;
+}
+await test("最終盤は手持ちの金で最も多くの点を取る組み合わせから置き、同盟も点として数える", () => {
+  const s = strategyTable(15);
+  s.players[0].gold = 31;
+  const a = decide(s);
+  assert.deepEqual(a, { type: "place", id: "vp2" });
+  s.players[0].influence[1] = 5;
+  s.allies[1] = 0;
+  // 19G + 7G buys the same 4VP as 24G + 7G, and leaves more gold.
+  assert.deepEqual(decide(s), { type: "place", id: "fvp1-3" });
+  // With 8G, one more influence wins an alliance worth 2VP, more than 1VP for 7G.
+  const t = strategyTable(15);
+  t.players[0].gold = 8;
+  t.players[0].influence[3] = 3;
+  assert.deepEqual(decide(t), { type: "place", id: "support3" });
+  // Earlier in the game a rival would win it back, so the gold buys points instead.
+  t.round = 5;
+  t.players[0].influence = [3, 3, 0, 3, 0];
+  t.players[0].investments = 3;
+  assert.deepEqual(decide(t), { type: "place", id: "vp0" });
+});
+
+await test("序盤は投資し、増員には金を使わない", () => {
+  const s = strategyTable(1);
+  s.players[0].gold = 30;
+  assert.deepEqual(decide(s), { type: "place", id: "invest" });
+  let t: GameState = s;
+  for (let i = 0; i < 5 && t.active === 0 && t.phase === "strategy"; i++) {
+    const a = decide(t);
+    assert.notDeepEqual(a, { type: "place", id: "worker" });
+    t = transition(t, a);
+    t.active = 0;
+  }
+});
+
+await test("契約は銀行と配当が増える商業ギルドを優先し、諜報で弱い札を見えている強い札と替える", () => {
+  const s = newGame(1);
+  s.phase = "contract";
+  s.active = 0;
+  s.players[0].influence = [3, 0, 2, 0, 1];
+  assert.deepEqual(decide(s), { type: "contract", id: 2 });
+  s.phase = "scout";
+  s.players[0].contract = 4;
+  s.players[0].level = 2;
+  s.players[0].hand = ["♠3", "♥9", "♦9", "♣K"].map(card);
+  s.pool = [card("♠2"), card("♦4")];
+  assert.deepEqual(decide(s), { type: "swap", id: "♠3", slot: 0 });
+});
+
+// Seat-rotated games against a player who only buys general points each round.
+function direct(view: PlayerView): Action | undefined {
+  if (view.phase !== "strategy") return cpuAction(view);
+  const id = ["vp2", "vp1", "vp0", "bank"].find((id) =>
+    strategyOffers(view).some((o) => o.id === id && o.enabled),
+  );
+  return id ? { type: "place", id } : { type: "pass" };
+}
+await test("席を入れ替えても、毎回一般VPを買うだけの相手より多く得点する", () => {
+  let ahead = 0;
+  for (const seed of [11, 12])
+    for (let seat = 0; seat < 4; seat++) {
+      let s = newGame(seed);
+      while (s.phase !== "finished") {
+        const view = playerView(s, s.active);
+        s = transition(s, s.active === seat ? cpuAction(view) : direct(view));
+      }
+      const scores = s.players.map((_, i) => score(s, i));
+      if (scores[seat] > Math.max(...scores.filter((_, i) => i !== seat))) ahead++;
+    }
+  assert.ok(ahead >= 7, ahead + "/8");
+});

@@ -18,15 +18,17 @@ export { cpuAction };
 
 export function newGame(
   seed = crypto.getRandomValues(new Uint32Array(1))[0],
-  config: { rounds?: number; sharedRules?: readonly string[] } = {},
+  config: { rounds?: number; sharedRules?: readonly string[]; difficulty?: string } = {},
 ): GameState {
-  const { rounds = 15, sharedRules = [] } = config;
+  const { rounds = 15, sharedRules = [], difficulty = "normal" } = config;
   const activeRules = sharedRules.filter((r): r is Rule => Object.hasOwn(rules, r));
   if (!Number.isInteger(rounds) || rounds < 1 || activeRules.length !== sharedRules.length)
     throw Error("未定義のルール設定");
+  if (difficulty !== "normal" && difficulty !== "strong") throw Error("未定義の難易度");
   const s: GameState = {
     match: null,
     queue: [],
+    difficulty,
     round: 1,
     rounds,
     seed,

@@ -1,5 +1,5 @@
 import type { PointerEvent } from "react";
-import type { Action, LegalAction, PlayerView, PlayAction, Skill } from "./model.ts";
+import type { Action, Difficulty, LegalAction, PlayerView, PlayAction, Skill } from "./model.ts";
 import type { BoardModel, Command, Page, Tableau, Target } from "./board/types.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { controls, effectHints, phases, turnName, sameSet } from "./board/presentation.ts";
@@ -35,6 +35,8 @@ interface Props {
   choose: (action: Action) => void;
   fast: boolean;
   toggleFast: () => void;
+  difficulty: Difficulty;
+  toggleDifficulty: () => void;
   save: () => void;
   start: () => void;
   quit: () => void;
@@ -55,6 +57,8 @@ export default function BoardTable({
   choose,
   fast,
   toggleFast,
+  difficulty,
+  toggleDifficulty,
   save,
   start,
   quit,
@@ -172,7 +176,7 @@ export default function BoardTable({
     if (status !== "ready" || !renderer.current) return;
     try {
       if (game && model) renderer.current.update(game, model);
-      else renderer.current.showTitle(page === "help" ? "help" : "title");
+      else renderer.current.showTitle(page === "help" ? "help" : "title", difficulty);
     } catch (e) {
       console.error("3D盤面を描画できません", e);
       renderer.current.destroy();
@@ -180,7 +184,7 @@ export default function BoardTable({
       setStatus("fallback");
       onReady(false);
     }
-  }, [game, model, page, status, onReady]);
+  }, [game, model, page, status, onReady, difficulty]);
   function open(value: Page | null) {
     setPage(value);
     setIndex(0);
@@ -278,6 +282,9 @@ export default function BoardTable({
         break;
       case "fast":
         toggleFast();
+        break;
+      case "difficulty":
+        toggleDifficulty();
         break;
       case "flat":
         setFlat(!flat);

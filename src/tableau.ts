@@ -1,4 +1,4 @@
-import type { Card, Phase, PlayerView, Skill, TableEffect } from "./model.ts";
+import type { Card, Difficulty, Phase, PlayerView, Skill, TableEffect } from "./model.ts";
 import type {
   BoardModel,
   ClearingTrick,
@@ -615,7 +615,8 @@ export function mountTableau(
     lastDraw = 0,
     shaking = false;
   let hoveredCard: string | null = null;
-  let titlePage: TitlePage | null = null;
+  let titlePage: TitlePage | null = null,
+    titleDifficulty: Difficulty = "normal";
   // A game started from the title is new even when its first view matches the old one.
   let fresh = true;
   let titleLayout: ReturnType<typeof front.showTitle>;
@@ -819,7 +820,7 @@ export function mountTableau(
     if (ended) return;
     fx.resize(app.screen.width, app.screen.height);
     if (titlePage) {
-      titleLayout = front.showTitle(titlePage);
+      titleLayout = front.showTitle(titlePage, titleDifficulty);
       fx.highlight(null);
       projectTargets();
       drawFrame(performance.now());
@@ -905,7 +906,7 @@ export function mountTableau(
         clearing = null;
         rebuildWorld(state, ui.group, ui.selected);
         fitCamera();
-      } else {
+      } else if (!movingPile.destroyed) {
         pending = true;
         const exit = front.reduced.matches ? 0 : Math.max(0, (t - 0.65) / 0.35) ** 2;
         movingPile.position.set(exit * 4, -exit * 1.1, -exit * 6);
@@ -914,6 +915,8 @@ export function mountTableau(
       }
     }
     animated = animated.filter((a) => {
+      // A rebuild during this frame, as a landing piece can start, frees the meshes in flight.
+      if (a.mesh.destroyed) return false;
       const raw = (now - a.start) / a.duration;
       if (raw < 0) return true;
       if (a.reveal) {
@@ -1483,8 +1486,9 @@ export function mountTableau(
   const observer = new ResizeObserver(() => resize());
   observer.observe(host);
   return {
-    showTitle(page) {
+    showTitle(page, difficulty) {
       titlePage = page;
+      titleDifficulty = difficulty;
       fresh = true;
       root.visible = false;
       fx.setTitle(true);

@@ -4,6 +4,8 @@ export type Rank = (typeof ranks)[number];
 export type Suit = (typeof suits)[number];
 export type Skill = "7" | "8" | "10" | "Q";
 export type Rule = "run" | "lock" | "revolution";
+// How the CPUs play a match: by plan, or by looking ahead over sampled hands.
+export type Difficulty = "normal" | "strong";
 // "back" is the 11 back every set of Js starts, for the rest of the trick.
 export type TableEffect = "counter" | "lock" | "revolution" | "back";
 export type Phase =
@@ -83,6 +85,7 @@ export interface TableState {
   players: Player[];
   pool: (Card | null)[];
   match: Match | null;
+  difficulty: Difficulty;
 }
 export interface Contest {
   name: string;

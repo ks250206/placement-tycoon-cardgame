@@ -6,7 +6,7 @@ if (
   typeof replay !== "object" ||
   replay === null ||
   !("version" in replay) ||
-  replay.version !== 4 ||
+  (replay.version !== 4 && replay.version !== 5) ||
   !("seed" in replay) ||
   typeof replay.seed !== "number" ||
   !Number.isInteger(replay.seed) ||
@@ -14,7 +14,9 @@ if (
   !Array.isArray(replay.actions)
 )
   throw Error("リプレイ形式が無効です");
-let s = advanceCPU(newGame(replay.seed));
+// Version 4 replays predate the choice of CPU strength and were all played at the normal one.
+const difficulty = "difficulty" in replay ? String(replay.difficulty) : "normal";
+let s = advanceCPU(newGame(replay.seed, { difficulty }));
 for (const a of replay.actions) {
   const next = humanAction(s, a);
   if (next === s) throw Error("無効な行動");

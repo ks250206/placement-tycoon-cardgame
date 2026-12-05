@@ -1,5 +1,5 @@
 import type { Application } from "pixi.js";
-import type { PlayerView } from "../model.ts";
+import type { Difficulty, PlayerView } from "../model.ts";
 import type { BoardModel, Command, ScreenHit, Target, TitlePage } from "./types.ts";
 import type { HudLayout } from "./hud.ts";
 import { refreshCanvasTexture } from "./texture.ts";
@@ -418,10 +418,10 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
     stars = [];
     titleCardsShown = [];
   }
-  function showTitle(page: TitlePage) {
+  function showTitle(page: TitlePage, difficulty: Difficulty) {
     prepare();
     const { width: w, height: h } = app.screen;
-    const menu = titleLayout(w, h, page);
+    const menu = titleLayout(w, h, page, difficulty);
     stamp(fixed, "title", 0, 0, 0, w, h, (c) => titleFace(c, menu));
     if (!menu.guide) {
       const cw = menu.cardWidth * menu.scale,

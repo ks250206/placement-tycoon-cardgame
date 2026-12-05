@@ -1,7 +1,8 @@
-import type { Action, GameState } from "./model.ts";
+import type { Action, Difficulty, GameState } from "./model.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { newGame, actions, playerView, cpuAction, transition } from "./game.ts";
+import { newGame, actions, playerView, transition } from "./game.ts";
+import { think } from "./think.ts";
 import BoardTable from "./BoardTable.tsx";
 import "@fontsource/cinzel/latin-400.css";
 import "@fontsource/cinzel/latin-700.css";
@@ -17,6 +18,13 @@ function App() {
         return false;
       }
     });
+  const [difficulty, setDifficulty] = useState<Difficulty>(() => {
+    try {
+      return localStorage.getItem("placement-tycoon:difficulty") === "strong" ? "strong" : "normal";
+    } catch {
+      return "normal";
+    }
+  });
   const [history, setHistory] = useState<Action[]>([]),
     [paused, setPaused] = useState(false),
     [ready, setReady] = useState(false);
@@ -30,16 +38,21 @@ function App() {
     if (paused || game.active === 0 || game.phase === "finished") return;
     const hold = (fast ? 420 : 1450) - (performance.now() - phaseSince.current.time);
     const delay = Math.max(hold, fast ? 65 : game.phase === "match" ? 920 : 630);
-    const timer = setTimeout(
-      () =>
-        setGame((current) =>
-          current === game
-            ? transition(current, cpuAction(playerView(current, current.active)))
-            : current,
-        ),
-      delay,
-    );
-    return () => clearTimeout(timer);
+    // The CPU thinks during the pause before its move, and moves once both are over.
+    const begun = performance.now();
+    let live = true,
+      timer: ReturnType<typeof setTimeout> | undefined;
+    void think(playerView(game, game.active)).then((action) => {
+      if (!live) return;
+      timer = setTimeout(
+        () => setGame((current) => (current === game ? transition(current, action) : current)),
+        Math.max(0, delay - (performance.now() - begun)),
+      );
+    });
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
   }, [game, paused, fast, ready]);
   function choose(a: Action) {
     if (!game) return;
@@ -52,9 +65,17 @@ function App() {
   function save() {
     if (!game) return;
     const url = URL.createObjectURL(
-      new Blob([JSON.stringify({ version: 4, seed: game.seed, actions: history })], {
-        type: "application/json",
-      }),
+      new Blob(
+        [
+          JSON.stringify({
+            version: 5,
+            seed: game.seed,
+            difficulty: game.difficulty,
+            actions: history,
+          }),
+        ],
+        { type: "application/json" },
+      ),
     );
     const anchor = document.createElement("a");
     anchor.href = url;
@@ -68,6 +89,18 @@ function App() {
       options={options}
       choose={choose}
       fast={fast}
+      difficulty={difficulty}
+      toggleDifficulty={() =>
+        setDifficulty((d) => {
+          const next = d === "strong" ? "normal" : "strong";
+          try {
+            localStorage.setItem("placement-tycoon:difficulty", next);
+          } catch {
+            // The choice still applies to this visit.
+          }
+          return next;
+        })
+      }
       toggleFast={() =>
         setFast((f) => {
           try {
@@ -82,7 +115,7 @@ function App() {
       start={() => {
         setPaused(false);
         setHistory([]);
-        setGame(newGame());
+        setGame(newGame(undefined, { difficulty }));
       }}
       quit={() => {
         setPaused(false);

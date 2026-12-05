@@ -1,3 +1,4 @@
+import type { Difficulty } from "../model.ts";
 import type { Rect, TitlePage } from "./types.ts";
 import { cards } from "../market.ts";
 import { button, line, sans, serif } from "./hud.ts";
@@ -27,10 +28,11 @@ export const titleCards = [
 let cloth: HTMLCanvasElement | undefined;
 type TitleButton = Rect & {
   label: string;
-  command: { ui: "start" | "close" } | { ui: "menu"; page: "help" };
+  command: { ui: "start" | "close" | "difficulty" } | { ui: "menu"; page: "help" };
 };
 
-export function titleLayout(w: number, h: number, page: TitlePage) {
+export const difficultyNames: Record<Difficulty, string> = { normal: "ふつう", strong: "強い" };
+export function titleLayout(w: number, h: number, page: TitlePage, difficulty: Difficulty) {
   const wide = w > h * 1.22;
   const width = wide ? 1000 : 370,
     height = wide ? 465 : 606;
@@ -47,11 +49,25 @@ export function titleLayout(w: number, h: number, page: TitlePage) {
     {
       x: wide ? left + 230 : left,
       y: wide ? top : top + bh + 11,
-      w: wide ? 171 : 296,
+      // On a phone the help shares its row with the CPU strength.
+      w: wide ? 171 : guide ? 296 : 142,
       h: bh,
       label: guide ? "タイトルに戻る" : "遊び方",
       command: guide ? { ui: "close" } : { ui: "menu", page: "help" },
     },
+    // The CPU strength is chosen before a game starts and kept for its whole length.
+    ...(guide
+      ? []
+      : [
+          {
+            x: wide ? left + 415 : left + 154,
+            y: wide ? top : top + bh + 11,
+            w: wide ? 171 : 142,
+            h: bh,
+            label: "CPU：" + difficultyNames[difficulty],
+            command: { ui: "difficulty" } as const,
+          },
+        ]),
   ];
   const hits = buttons.map((b) => ({
     ...b,
@@ -62,7 +78,9 @@ export function titleLayout(w: number, h: number, page: TitlePage) {
   }));
   const reading = guide
     ? ["遊び方", ...rules.flat()].join("　")
-    : "Placement Tycoon。大富豪 × ワーカープレイスメント。1人とCPU3人で全15ラウンド。";
+    : "Placement Tycoon。大富豪 × ワーカープレイスメント。1人とCPU3人で全15ラウンド。CPUの強さは" +
+      difficultyNames[difficulty] +
+      "。";
   return {
     w,
     h,

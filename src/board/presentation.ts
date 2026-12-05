@@ -116,6 +116,7 @@ export function controls(
   options: LegalAction[],
   selected: string[],
   giftMode: boolean,
+  buying: string | null = null,
 ): Button[] {
   if (s.phase === "finished")
     return [
@@ -128,6 +129,7 @@ export function controls(
     command,
     primary,
   });
+  if (buying && s.phase === "market") return [button("戻る", { ui: "cancelBuy" })];
   if (s.phase !== "match") {
     const nextByPhase: Partial<Record<Phase, [string, LegalAction["type"]]>> = {
       market: ["確保を終える", "pass"],

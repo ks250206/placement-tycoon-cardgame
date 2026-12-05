@@ -1,29 +1,39 @@
 import type { Card, GameState, MarketCard } from "./model.ts";
 export const ranks = ["3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A", "2"] as const;
 export const suits = ["♠", "♥", "♣", "♦"] as const;
-const prices = [1, 1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 5, 6];
+const prices = [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 3];
 export const cards: MarketCard[] = suits.flatMap((suit) =>
   ranks.map((rank, i) => ({
     id: suit + rank,
     suit,
     rank,
-    price: suit === "♠" && rank === "3" ? 5 : prices[i],
+    price: suit === "♠" && rank === "3" ? 2 : prices[i],
   })),
 );
+// Cards dealt before the market opens. The rest of each 13-card hand is bought or drawn.
+export const opening = 9;
+export const handSize = 13;
+const jokers = ["I", "II"].map((n): Card => ({ id: "joker" + n, rank: "JK", suit: "★" }));
 
-export function deal(state: GameState, random: () => number): GameState {
-  const reserved = new Set(state.players.flatMap((p) => p.reserved.map((c) => c.id)));
-  const pool: Card[] = [
-    ...cards,
-    ...["I", "II"].map((n): Card => ({ id: "joker" + n, rank: "JK", suit: "★" })),
-  ].filter((c) => !reserved.has(c.id));
-  for (let i = pool.length - 1; i > 0; i--) {
+function shuffle(deck: Card[], random: () => number) {
+  for (let i = deck.length - 1; i > 0; i--) {
     const j = Math.floor(random() * (i + 1));
-    [pool[i], pool[j]] = [pool[j], pool[i]];
+    [deck[i], deck[j]] = [deck[j], deck[i]];
   }
-  const players = state.players.map((p) => ({
-    ...p,
-    hand: [...p.reserved, ...pool.splice(0, 13 - p.reserved.length)],
-  }));
-  return { ...state, phase: "dealt", players, pool };
+  return deck;
+}
+// Deal the opening cards. The rest of the deck stays face down, and the market sells the
+// ordinary cards still in it.
+export function dealOpening(s: GameState, random: () => number) {
+  const deck = shuffle([...cards, ...jokers], random);
+  s.players.forEach((p) => (p.hand = deck.splice(0, opening)));
+  s.pool = deck;
+  s.stock = cards.filter((c) => deck.includes(c)).map((c) => c.id);
+}
+// Fill every hand to 13 from the shuffled remainder, which becomes the undealt pool.
+export function dealRest(s: GameState, random: () => number) {
+  const deck = shuffle(s.pool, random);
+  s.players.forEach((p) => p.hand.push(...deck.splice(0, handSize - p.hand.length)));
+  s.pool = deck;
+  s.stock = [];
 }

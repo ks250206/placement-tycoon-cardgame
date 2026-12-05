@@ -200,7 +200,7 @@ export function hudLayout(w: number, h: number, s: PlayerView, ui: BoardModel) {
   const twoRows = narrow && total + 115 > w - pad * 2;
   const footH = short ? (twoRows ? 57 : 40) : twoRows ? 77 : narrow ? 53 : 64;
   const available = Math.max(80, h - headerH - footH);
-  const handPhase = ["dealt", "strategy", "scout", "equip", "match"].includes(s.phase);
+  const handPhase = ["market", "dealt", "strategy", "scout", "equip", "match"].includes(s.phase);
   const cardW = Math.min(
     narrow ? 97 : 165,
     Math.max(short ? 54 : 76, available * (short ? 0.26 : 0.235)),
@@ -414,6 +414,7 @@ function hint(s: PlayerView, ui: BoardModel): string {
   if (s.phase === "settlement") return "順位賞金と連敗ボーナス";
   if (s.active !== 0) return s.players[s.active].name + " が考えています";
   if (ui.gift) return "7渡し  ·  渡す手札を1枚選択";
+  if (ui.buying) return ui.buying + " を確保  ·  山へ戻す手札を1枚選択";
   if (s.phase === "match") {
     if (ui.selected.length) {
       const names = [...new Set(ui.selected.flatMap((id) => ui.effects.get(id) ?? []))];
@@ -476,8 +477,8 @@ export function footer(
 }
 const help = [
   "4人で15ラウンド遊び、最終VPが最も高い人が優勝します。同点は共同優勝です。",
-  "ドラフトは左の3から右の2へ強くなります。1枚の確保にワーカー1人と表示額のGを使います。",
-  "手札配布後、残った駒を銀行、投資、技能、派閥、得点に配置します。同盟の保持は2 VPです。",
+  "9枚が配られた後、ドラフトで山に残る札を確保できます。左の3から右の2へ強くなります。1枚ごとにワーカー1人と表示額のGを使い、手札の1枚を山へ戻します。",
+  "13枚まで補充した後、残った駒を銀行、投資、技能、派閥、得点に配置します。同盟の保持は2 VPです。",
   "大富豪では同じ枚数・種類でより強い札を重ねます。パスすると場が流れるまで待機します。",
   "光る手札は効果を使える組み合わせに含まれます。個人技能は対応する数字の組だけで発動します。通常の提出も選べます。",
   "装備中の技能は上の4席に表示されます。席を押すと、所有技能や確保札も確認できます。",

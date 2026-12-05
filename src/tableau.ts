@@ -801,6 +801,20 @@ export function mountTableau(
     });
     onTargets(targets, overlay.reading);
   }
+  // The market card being bought stays marked while a hand card is chosen for it.
+  function buyingMark() {
+    const hit =
+      !titlePage && ui?.buying
+        ? targets.find(
+            (t) =>
+              t.command &&
+              "ui" in t.command &&
+              t.command.ui === "buy" &&
+              t.command.id === ui.buying,
+          )
+        : undefined;
+    return hit ? (hit.points ? { points: hit.points } : { rect: hit }) : null;
+  }
   function project() {
     if (ended) return;
     fx.resize(app.screen.width, app.screen.height);
@@ -825,6 +839,7 @@ export function mountTableau(
       state.active !== 0,
     );
     projectTargets();
+    fx.highlight(buyingMark());
     drawFrame(performance.now());
   }
   function resize(force = false) {
@@ -1357,38 +1372,6 @@ export function mountTableau(
         }
       } else if (p.count || s.phase === "market") deck(parent, 71, 49, 15, 81);
     });
-    if (s.phase === "market") {
-      const cards = s.players[0].reserved,
-        slots = 7,
-        w = layout.portrait ? 742 : 980;
-      slab(dynamicRoot, 0, -1, 514, w, 11, 111, "#62432c");
-      sheet(
-        dynamicRoot,
-        printed("reserve-rack-" + w, () =>
-          surface(w, 111, (c, width, height) => {
-            c.fillStyle = "#304340";
-            c.fillRect(0, 0, width, height);
-            printedFrame(c, width, height);
-            text(c, "確保札", 114, 57, 29, "#f5ddb0");
-            const stride = (w - 236) / slots;
-            for (let i = 0; i < slots; i++)
-              box(c, 210 + i * stride, 21, 58, 70, 4, null, "#9e946c", 1.5);
-          }),
-        ),
-        0,
-        11,
-        514,
-        w,
-        111,
-      );
-      cards.forEach((item, i) =>
-        card(
-          dynamicRoot,
-          { card: item, size: 63, x: -w / 2 + 238 + (i * (w - 236)) / slots, z: 514, turn: 0 },
-          12,
-        ),
-      );
-    }
     const current = new Set<string>();
     const moving = motion();
     let flights = 0;
@@ -1517,7 +1500,7 @@ export function mountTableau(
         fx.tooltip(hit.board ? hit.label + (hit.disabled ? "（選択不可）" : "") : null, hit);
         if (!keyboard && !hit.board && !hit.disabled) sfx("hover");
       } else {
-        fx.highlight(null);
+        fx.highlight(buyingMark());
         fx.tooltip(null);
       }
       if (!titlePage) {

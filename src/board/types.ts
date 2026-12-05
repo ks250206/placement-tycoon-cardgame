@@ -18,6 +18,8 @@ export type Command =
   | { ui: "menu"; page: Page }
   | { ui: "index"; index: number }
   | { ui: "inspect"; id: string }
+  // Choose a market card, then the hand card that goes back into the deck for it.
+  | { ui: "buy"; id: string }
   | {
       ui:
         | "close"
@@ -27,6 +29,7 @@ export type Command =
         | "clear"
         | "gift"
         | "cancelGift"
+        | "cancelBuy"
         | "save"
         | "start"
         | "sound"
@@ -47,11 +50,13 @@ export interface BoardModel {
   sound: boolean;
   selected: string[];
   gift: boolean;
+  buying: string | null;
   inspected: string | null;
   options: LegalAction[];
   buttons: Button[];
   effects: Map<string, string[]>;
   gifts: PlayAction[];
+  swaps: (Action & { type: "reserve" })[];
 }
 export interface ClearingTrick {
   pile: Card[];

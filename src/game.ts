@@ -8,7 +8,7 @@ import type {
   Skill,
   TableState,
 } from "./model.ts";
-import { deal } from "./market.ts";
+import { cards, dealOpening, dealRest } from "./market.ts";
 import { factions, rules, level, slots, marketOffers, strategyOffers, place } from "./economy.ts";
 import { legalPlays, matchStart, matchOf, resolvePlay } from "./match.ts";
 import { cpuAction } from "./cpu.ts";
@@ -41,6 +41,7 @@ export function newGame(
     occupied: {},
     log: [],
     receipts: [],
+    stock: [],
     players: ["あなた", "CPU 1", "CPU 2", "CPU 3"].map((name) => ({
       name,
       gold: 12,
@@ -66,6 +67,7 @@ export function newGame(
     [s.order[i], s.order[j]] = [s.order[j], s.order[i]];
   }
   s.active = s.order[0];
+  dealOpening(s, () => random(s));
   return s;
 }
 function random(s: GameState) {
@@ -85,10 +87,7 @@ function placementNext(s: GameState) {
     return;
   }
   if (s.phase === "market") {
-    Object.assign(
-      s,
-      deal(s, () => random(s)),
-    );
+    dealRest(s, () => random(s));
     s.phase = "dealt";
     s.active = 0;
   } else
@@ -130,6 +129,7 @@ function advanceQueue(s: GameState) {
     });
     s.phase = "market";
     s.active = s.order[0];
+    dealOpening(s, () => random(s));
   }
 }
 function nextRound(s: GameState) {
@@ -171,7 +171,8 @@ export function playerView(s: GameState, id: number): PlayerView {
   const strength = level(players[id], 4);
   return {
     ...pub,
-    pool: pool.map((card, i) =>
+    // During the market the pool is the face-down deck, not yet the undealt cards.
+    pool: (s.phase === "market" ? [] : pool).map((card, i) =>
       (s.shared[4] && i === 0) ||
       (s.phase === "scout" && s.active === id && (strength >= 5 || (strength >= 2 && i === 0)))
         ? card
@@ -193,7 +194,16 @@ export function actions(view: TableState): LegalAction[] {
       return [
         ...marketOffers(s)
           .filter((o) => o.enabled)
-          .map((o) => ({ type: "reserve" as const, id: o.id, label: o.id })),
+          .flatMap((o) =>
+            p.hand
+              .filter((c) => !p.reserved.some((r) => r.id === c.id))
+              .map((c) => ({
+                type: "reserve" as const,
+                id: o.id,
+                out: c.id,
+                label: o.id + " ↔ " + c.id,
+              })),
+          ),
         pass,
       ];
     case "dealt":
@@ -274,7 +284,7 @@ function applyAction(state: GameState, input: unknown, actor: number): GameState
   const a = actions(playerView(state, actor)).find((candidate) => {
     const fields: Record<string, unknown> = candidate;
     return (
-      ["type", "id", "slot", "skill", "gift"].every((k) => fields[k] === input[k]) &&
+      ["type", "id", "slot", "skill", "gift", "out"].every((k) => fields[k] === input[k]) &&
       JSON.stringify(fields.ids) === JSON.stringify(input.ids)
     );
   });
@@ -287,10 +297,25 @@ function applyAction(state: GameState, input: unknown, actor: number): GameState
       else if (a.type === "reserve") {
         const o = marketOffers(s).find((o) => o.id === a.id)!;
         p.reserved.push(o.card);
+        p.hand.push(
+          ...s.pool.splice(
+            s.pool.findIndex((c) => c.id === o.id),
+            1,
+          ),
+        );
+        // The card given up goes back into the deck, where the market sells it too.
+        const out = p.hand.splice(
+          p.hand.findIndex((c) => c.id === a.out),
+          1,
+        )[0];
+        s.pool.push(out);
+        s.stock = cards
+          .filter((c) => c.id !== o.id && (s.stock.includes(c.id) || c.id === out.id))
+          .map((c) => c.id);
         p.workers--;
         p.gold -= o.cost;
         if (o.royal) p.uses[0]++;
-        record(s, actor, "確保 " + o.id + " −" + o.cost + "G");
+        record(s, actor, "確保 " + o.id + " −" + o.cost + "G・" + out.id + "を山へ戻す");
       }
       placementNext(s);
       break;

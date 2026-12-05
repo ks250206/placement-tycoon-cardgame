@@ -36,17 +36,21 @@ await test("カード確保は確保・資金・行動記録・手番の移動�
   const s = newGame(1);
   s.active = 0;
   s.order = [0, 1, 2, 3];
-  const after = transition(s, { type: "reserve", id: "♠3" });
+  const buy = s.stock[0],
+    out = s.players[0].hand[0].id;
+  const after = transition(s, { type: "reserve", id: buy, out });
   const events = gameEvents(view(s), view(after));
   assert.deepEqual(
     events.find((e) => e.kind === "reserve"),
-    { kind: "reserve", seat: 0, card: "♠3" },
+    { kind: "reserve", seat: 0, card: buy },
   );
   assert.deepEqual(
     events.find((e) => e.kind === "gold"),
-    { kind: "gold", seat: 0, delta: -5 },
+    { kind: "gold", seat: 0, delta: after.players[0].gold - 12 },
   );
-  assert.ok(events.some((e) => e.kind === "log" && e.seat === 0 && e.text.startsWith("確保 ♠3")));
+  assert.ok(
+    events.some((e) => e.kind === "log" && e.seat === 0 && e.text.startsWith("確保 " + buy)),
+  );
   assert.deepEqual(events.at(-1), { kind: "turn", seat: 1 });
 });
 

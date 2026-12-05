@@ -16,6 +16,7 @@ const titles = {
   equip: ["Skill Loadout", "スキル装備"],
   match: ["Daifugo", "大富豪の場"],
   settlement: ["Match Rewards", "順位賞金の精算"],
+  final: ["Final Placement", "最後の賞金で得点"],
   finished: ["Final Scores", "最終得点"],
 };
 const boardWidth = 1400,
@@ -563,7 +564,7 @@ export function centerBoard(
     if (s.phase === "match") return drawMatch(c, s, layout, clearing);
     title(c, s);
     if (s.phase === "market") drawMarket(c, s, layout);
-    else if (s.phase === "strategy") drawStrategy(c, s, layout, group);
+    else if (s.phase === "strategy" || s.phase === "final") drawStrategy(c, s, layout, group);
     else if (["dealt", "scout", "equip"].includes(s.phase)) drawHand(c, s, layout, selected);
     else if (s.phase === "contract") {
       factions.forEach((f, i) => {

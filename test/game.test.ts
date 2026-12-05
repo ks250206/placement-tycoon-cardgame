@@ -308,3 +308,36 @@ await test("♠3返しと4枚革命も予告し、7渡しは渡す札がある�
     ["♣3", "♦Q", "♣A", "♠2", "jokerI"],
   );
 });
+
+await test("最終ラウンドの得点マスは試合後に開き、最終試合の順位順に残りのワーカーで配置する", () => {
+  let s = strategy();
+  s.round = 15;
+  const offer = (id: string) => strategyOffers(s).find((o) => o.id === id)!;
+  assert.equal(offer("vp0").enabled, false);
+  assert.equal(offer("support0").enabled, true);
+  s.phase = "settlement";
+  s.players[1].workers = 0;
+  s.receipts = [2, 1, 0, 3].map((id) => ({ id, base: 0, bonus: 0 }));
+  assert.equal(actions(playerView(s, 0))[0].label, "最終得点配置へ");
+  s = transition(s, { type: "continue" });
+  assert.equal(s.phase, "final");
+  assert.deepEqual(s.order, [2, 1, 0, 3]);
+  assert.equal(s.active, 2);
+  assert.ok(
+    actions(playerView(s, 2)).every(
+      (a) => a.type === "pass" || (a.type === "place" && /^(vp|fvp)/.test(a.id)),
+    ),
+  );
+  assert.equal(offer("vp0").enabled, true);
+  assert.equal(offer("bank").enabled, false);
+  s = place(s, "vp2");
+  assert.equal(s.players[2].vp, 3);
+  // The player with no workers left is skipped.
+  assert.equal(s.active, 0);
+  for (const id of [0, 3, 2, 0, 3]) {
+    if (s.phase !== "final") break;
+    assert.equal(s.active, id);
+    s = transition(s, { type: "pass" });
+  }
+  assert.equal(s.phase, "finished");
+});

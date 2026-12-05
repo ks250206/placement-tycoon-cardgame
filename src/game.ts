@@ -90,7 +90,8 @@ function placementNext(s: GameState) {
     dealRest(s, () => random(s));
     s.phase = "dealt";
     s.active = 0;
-  } else
+  } else if (s.phase === "final") s.phase = "finished";
+  else
     queue(
       s,
       "equip",
@@ -132,9 +133,19 @@ function advanceQueue(s: GameState) {
     dealOpening(s, () => random(s));
   }
 }
+// After the last match the point spaces open, in the order of that match's places, for the
+// workers each player kept back. With no workers left the game ends at once.
+function finalStart(s: GameState) {
+  s.order = s.receipts.map((r) => r.id);
+  s.players.forEach((p) => (p.passed = false));
+  s.phase = "final";
+  const first = s.order.find((i) => s.players[i].workers);
+  if (first === undefined) s.phase = "finished";
+  else s.active = first;
+}
 function nextRound(s: GameState) {
   if (s.round === s.rounds) {
-    s.phase = "finished";
+    finalStart(s);
     return;
   }
   s.round++;
@@ -209,6 +220,7 @@ export function actions(view: TableState): LegalAction[] {
     case "dealt":
       return [{ type: "continue", label: "手札を確認して進む" }];
     case "strategy":
+    case "final":
       return [
         ...strategyOffers(s)
           .filter((o) => o.enabled && (!o.rule || !s.rules.includes(o.rule)))
@@ -262,7 +274,9 @@ export function actions(view: TableState): LegalAction[] {
       return plays;
     }
     case "settlement":
-      return [{ type: "continue", label: s.round === s.rounds ? "最終結果へ" : "次のラウンドへ" }];
+      return [
+        { type: "continue", label: s.round === s.rounds ? "最終得点配置へ" : "次のラウンドへ" },
+      ];
     default:
       return [];
   }
@@ -336,6 +350,7 @@ function applyAction(state: GameState, input: unknown, actor: number): GameState
       advanceQueue(s);
       break;
     case "strategy":
+    case "final":
       if (a.type === "pass") p.passed = true;
       else if (a.type === "place")
         record(

@@ -82,6 +82,10 @@ export function strategyOffers(s: TableState) {
   ) {
     const { space = id, capacity = 1 } = details;
     const used = s.occupied[space]?.length || 0;
+    // In the last round the point spaces wait for the final placement, which offers nothing else.
+    const open = details.points
+      ? !(s.phase === "strategy" && s.round === s.rounds)
+      : s.phase !== "final";
     offers.push({
       id,
       label,
@@ -90,7 +94,7 @@ export function strategyOffers(s: TableState) {
       capacity,
       used,
       ...details,
-      enabled: p.workers > 0 && p.gold >= cost && used < capacity && eligible,
+      enabled: p.workers > 0 && p.gold >= cost && used < capacity && eligible && open,
     });
   }
   const bank = 4 + Number(s.shared[2]) + (!p.uses[2] ? Math.min(2, level(p, 2)) : 0);

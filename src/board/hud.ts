@@ -436,6 +436,7 @@ function hint(s: PlayerView, ui: BoardModel): string {
     scout: "交換する手札を1枚選択",
     equip: "この試合の技能を選択",
     contract: "主契約する派閥を選択",
+    final: "最後の賞金で得点マスを選択",
   }[s.phase];
 }
 export function footer(

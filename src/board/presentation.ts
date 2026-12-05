@@ -13,6 +13,7 @@ export const phases = {
   equip: ["III", "特殊技能の装備", "Skill Loadout"],
   match: ["IV", "大富豪", "Daifugo"],
   settlement: ["IV", "ラウンド精算", "Match Rewards"],
+  final: ["IV", "最終得点配置", "Final Placement"],
   finished: ["IV", "最終結果", "Final Scores"],
 };
 export const effectNames = { ...skills, counter: "♠3返し", revolution: "革命", lock: "縛り" };
@@ -65,7 +66,7 @@ export function seatInfo(s: PlayerView, i: number) {
   const passed =
     s.phase === "match"
       ? s.match?.passed.includes(i)
-      : ["market", "strategy"].includes(s.phase) && p.passed;
+      : ["market", "strategy", "final"].includes(s.phase) && p.passed;
   let state = "";
   if (hasTurn(s)) {
     if (s.active === i) state = "手番";
@@ -134,6 +135,7 @@ export function controls(
     const nextByPhase: Partial<Record<Phase, [string, LegalAction["type"]]>> = {
       market: ["確保を終える", "pass"],
       strategy: ["配置を終える", "pass"],
+      final: ["配置を終える", "pass"],
       scout: ["交換を見送る", "pass"],
       contract: ["契約しない", "contract"],
       equip: [selected.length ? "装備を確定" : "装備なしで進む", "equip"],

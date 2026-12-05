@@ -31,6 +31,8 @@ export function matchStart(s: GameState): void {
     lock: null,
     back: false,
     revolution: false,
+    direction: 1,
+    cut: false,
     ranking: [],
     discard: [],
     trickStart: 0,
@@ -45,13 +47,24 @@ export function trickCards(m: Match | null): Card[] {
 }
 export function tableEffects(m: Match, rules: Rule[], cards: Card[], kind: Play["kind"]) {
   const effects: TableEffect[] = [];
+  const set = kind === "set",
+    rank = cards[0].rank;
   if (cards[0].id === "♠3" && m.top?.cards[0].rank === "JK") effects.push("counter");
-  if (kind === "set" && cards.length === 4 && rules.includes("revolution"))
-    effects.push("revolution");
+  if (m.cut && set && rank === "4") effects.push("stop");
+  if (set && cards.length === 4 && rules.includes("revolution")) effects.push("revolution");
   if (m.top && !m.lock && rules.includes("lock") && signature(m.top.cards) === signature(cards))
     effects.push("lock");
-  if (kind === "set" && cards[0].rank === "J") effects.push("back");
+  if (set && rank === "J") effects.push("back");
+  if (set && rank === "5" && rules.includes("skip")) effects.push("skip");
+  if (set && rank === "9" && rules.includes("reverse")) effects.push("reverse");
+  if (isSandstorm(cards, kind, rules)) effects.push("sandstorm");
   return effects;
+}
+// Three 3s go on anything and clear the table while the sandstorm is on.
+function isSandstorm(cards: Card[], kind: Play["kind"], rules: Rule[]) {
+  return (
+    rules.includes("sandstorm") && kind === "set" && cards.length === 3 && cards[0].rank === "3"
+  );
 }
 function combinations(group: Card[]) {
   let sets: Card[][] = [[]];
@@ -65,7 +78,10 @@ export function legalPlays(hand: Card[], m: Match, rules: Rule[]) {
     const first = cards[0],
       rank = key(first),
       top = m.top;
-    if (top) {
+    if (m.cut) {
+      // While an 8 cut waits, only as many 4s as it had 8s can stop it.
+      if (kind !== "set" || first.rank !== "4" || cards.length !== top?.cards.length) return;
+    } else if (top && !isSandstorm(cards, kind, rules)) {
       if (cards.length !== top.cards.length || kind !== top.kind) return;
       if (top.cards[0].rank === "JK") {
         if (first.id !== "♠3") return;
@@ -95,8 +111,8 @@ export function legalPlays(hand: Card[], m: Match, rules: Rule[]) {
   return choices;
 }
 // The other seats in turn order, starting after the given one and ending with it.
-function seats(from: number) {
-  return Array.from({ length: 4 }, (_, i) => (from + i + 1) % 4);
+function seats(from: number, direction: 1 | -1) {
+  return Array.from({ length: 4 }, (_, i) => (from + (i + 1) * direction + 8) % 4);
 }
 function clearTable(s: GameState) {
   const m = matchOf(s);
@@ -106,10 +122,11 @@ function clearTable(s: GameState) {
   m.top = null;
   m.lock = null;
   m.back = false;
+  m.cut = false;
   m.passed = [];
   s.active = s.players[m.last].hand.length
     ? m.last
-    : seats(m.last).find((i) => s.players[i].hand.length)!;
+    : seats(m.last, m.direction).find((i) => s.players[i].hand.length)!;
 }
 function settle(s: GameState) {
   const m = matchOf(s);
@@ -144,9 +161,10 @@ export function resolvePlay(
       if (!s.players[i].hand.length && !m.ranking.includes(i) && m.ranking.length < 3)
         m.ranking.push(i);
   };
+  let effects: TableEffect[] = [];
   if (!play) m.passed.push(id);
   else {
-    const effects = tableEffects(m, s.rules, play.cards, play.kind);
+    effects = tableEffects(m, s.rules, play.cards, play.kind);
     if (previous) m.discard.push(...previous.cards);
     m.lastEffects = skill ? [skill, ...effects] : effects;
     m.top = play;
@@ -155,6 +173,9 @@ export function resolvePlay(
     if (effects.includes("lock")) m.lock = signature(play.cards);
     if (effects.includes("revolution")) m.revolution = !m.revolution;
     if (effects.includes("back")) m.back = !m.back;
+    if (effects.includes("reverse")) m.direction = m.direction === 1 ? -1 : 1;
+    // With the 4 stop on, an 8 cut first gives the others the chance to stop it.
+    if (skill === "8" && s.rules.includes("stop")) m.cut = true;
     const picked = p.hand.filter((c) => chosen.includes(c.id));
     // Thrown-away cards join the discard below the current trick, which stays as played.
     const dump = (cards: Card[]) => {
@@ -163,7 +184,8 @@ export function resolvePlay(
     };
     if (skill === "7" && picked.length) {
       p.hand = p.hand.filter((c) => !chosen.includes(c.id));
-      s.players[seats(id).find((i) => i !== id && s.players[i].hand.length)!].hand.push(...picked);
+      const to = seats(id, m.direction).find((i) => i !== id && s.players[i].hand.length)!;
+      s.players[to].hand.push(...picked);
     }
     if (skill === "10" && picked.length) {
       p.hand = p.hand.filter((c) => !chosen.includes(c.id));
@@ -174,15 +196,23 @@ export function resolvePlay(
         dump(q.hand.filter((c) => c.rank === call));
         q.hand = q.hand.filter((c) => c.rank !== call);
       }
-    finish([id, ...seats(id)]);
+    finish([id, ...seats(id, m.direction)]);
   }
   if (m.ranking.length === 3) settle(s);
   else {
-    const next = seats(id).filter(
+    const next = seats(id, m.direction).filter(
       (i) => i !== m.last && s.players[i].hand.length && !m.passed.includes(i),
     );
-    if (!next.length || skill === "8" || (play && previous?.cards[0].rank === "JK")) clearTable(s);
-    else s.active = next[0];
+    // A 5 skip passes over one player for each 5; passing over them all clears the table.
+    const skipped = effects.includes("skip") && play ? play.cards.length : 0;
+    const clears =
+      next.length <= skipped ||
+      (skill === "8" && !m.cut) ||
+      effects.includes("stop") ||
+      effects.includes("sandstorm") ||
+      (play && previous?.cards[0].rank === "JK");
+    if (clears) clearTable(s);
+    else s.active = next[skipped];
   }
   return play
     ? play.cards.map((c) => c.id).join(" ") +

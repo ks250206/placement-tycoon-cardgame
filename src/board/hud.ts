@@ -1,7 +1,7 @@
 import type { PlayerView } from "../model.ts";
 import type { BoardModel, Command, Page, Rect, ScreenHit } from "./types.ts";
 import { factions, rules, score, skills } from "../economy.ts";
-import { contestLine, phases, turnName, hasTurn, seatInfo } from "./presentation.ts";
+import { contestLine, phases, ruleLine, turnName, hasTurn, seatInfo } from "./presentation.ts";
 import { box, context2D, text } from "./print.ts";
 
 export const sans = '"Noto Sans CJK JP","Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif';
@@ -494,6 +494,7 @@ const help = [
   "4人で15ラウンド遊び、最終VPが最も高い人が優勝します。同点は共同優勝です。",
   "9枚が配られた後、ドラフトで山に残る札を確保できます。左の3から右の2へ強くなります。1枚ごとにワーカー1人と表示額のGを使い、手札の1枚を山へ戻します。",
   "13枚まで補充した後、残った駒を銀行、投資、技能、派閥、得点に配置します。派閥支援は影響力と2 Gを得ます。同盟の保持は2 VPです。",
+  "毎ラウンド、共有ルールが0〜2個抽選で無料になります（売り場の★の行に表示）。ほかのルールは戦略配置で追加購入でき、買った人が試合の親になります。",
   "大富豪では同じ枚数・種類でより強い札を重ねます。Jを出すと場が流れるまで強弱が逆転します。パスすると場が流れるまで待機します。",
   "光る手札は効果を使える組み合わせに含まれます。個人技能は対応する数字の組だけで発動します。7渡し・10捨ては手放す札を、Qボンバーは全員に捨てさせるランクを手札から選びます。",
   "装備中の技能は上の4席に表示されます。席を押すと、所有技能や確保札も確認できます。",
@@ -535,7 +536,9 @@ function pageCopy(page: Page, s: PlayerView): [string, string[]] {
         (s.difficulty === "strong"
           ? "強い（見えない札を推測して先を読む）"
           : "ふつう（手順どおりに出す）"),
-      "共有ルール　" + (s.rules.map((k) => rules[k]).join("・") || "基本ルール"),
+      "共有ルール　" +
+        (s.rules.map((k) => rules[k] + (s.drawn.includes(k) ? "（抽選）" : "")).join("・") ||
+          "基本ルール"),
       ...(s.pool.some(Boolean)
         ? ["未配布札　" + s.pool.map((c) => c?.id ?? "非公開").join("・")]
         : []),
@@ -682,6 +685,17 @@ export function phaseBanner(c: CanvasRenderingContext2D, w: number, h: number, s
   line(c, name, w / 2, h * 0.52, h * 0.31, light, "center", serif, 700, w - 2 * cut - 16);
   // A new round opens on the market, announcing the contest its match plays for.
   if (s.phase === "market")
-    line(c, contestLine(s, true), w / 2, h * 0.79, h * 0.13, gold, "center", sans, 700);
+    line(
+      c,
+      contestLine(s, true) + (s.drawn.length ? "　＋ " + ruleLine(s) : ""),
+      w / 2,
+      h * 0.79,
+      h * 0.13,
+      gold,
+      "center",
+      sans,
+      700,
+      w - 2 * cut - 16,
+    );
   else line(c, english.toUpperCase(), w / 2, h * 0.78, h * 0.11, gold, "center", serif, 600);
 }

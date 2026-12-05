@@ -24,7 +24,15 @@ export const skills: Record<Skill, string> = {
   10: "10捨て",
   Q: "Qボンバー",
 };
-export const rules: Record<Rule, string> = { run: "階段", lock: "縛り", revolution: "革命あり" };
+export const rules: Record<Rule, string> = {
+  run: "階段",
+  lock: "縛り",
+  revolution: "革命あり",
+  skip: "5スキップ",
+  reverse: "9リバース",
+  sandstorm: "砂嵐",
+  stop: "4止め",
+};
 export const supportIncome = 2;
 export const score = (s: TableState, id: number) =>
   s.players[id].vp + 2 * s.allies.filter((a) => a === id).length;
@@ -112,9 +120,20 @@ export function strategyOffers(s: TableState) {
     ["run", 2],
     ["lock", 1],
     ["revolution", 3],
+    ["skip", 2],
+    ["reverse", 2],
+    ["sandstorm", 2],
+    ["stop", 2],
   ] as const)
     // A shared rule also wins influence with the revolutionaries and the lead of the match.
-    add(rule, rules[rule], discount(s, p, 1, cost), { category: 1, rule, f: 1 });
+    // A rule already on, drawn or bought, cannot be bought again.
+    add(
+      rule,
+      rules[rule],
+      discount(s, p, 1, cost),
+      { category: 1, rule, f: 1 },
+      !s.rules.includes(rule),
+    );
   for (const [skill, cost] of [
     ["7", 5],
     ["8", 10],

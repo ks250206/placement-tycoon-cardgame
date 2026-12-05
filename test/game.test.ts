@@ -1,4 +1,4 @@
-import type { Action, Card, GameState, Rank, Skill } from "../src/model.ts";
+import type { Action, Card, GameState, Rank, Rule, Skill } from "../src/model.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -23,6 +23,9 @@ import { legalPlays, matchStart, matchOf, trickCards } from "../src/match.ts";
 const card = (id: string): Card => cards.find((c) => c.id === id) ?? { id, rank: "JK", suit: "★" };
 function strategy() {
   const s = newGame(1);
+  // No rule drawn for the round, so every rule is for sale.
+  s.drawn = [];
+  s.rules = [];
   s.phase = "strategy";
   s.active = 0;
   s.order = [0, 1, 2, 3];
@@ -422,4 +425,132 @@ await test("試合カードは毎ラウンド1枚公開され、段階ごとに�
   assert.equal(after.phase, "settlement");
   assert.equal(after.players[1].influence[0], 1);
   assert.equal(after.players[1].gold, 100 + 16);
+});
+
+function ruled(hands: string[][], rules: Rule[]) {
+  const s = table(hands);
+  s.rules = rules;
+  return s;
+}
+await test("5スキップは5の枚数だけ次の人を飛ばし、全員を飛ばすと場が流れて出した人から始まる", () => {
+  let s = ruled([["♠5", "♥5", "♠K"], ["♦6"], ["♣6"], ["♥6", "♥K"]], ["skip"]);
+  s = play(s, ["♠5", "♥5"]);
+  assert.deepEqual(matchOf(s).lastEffects, ["skip"]);
+  assert.equal(s.active, 3);
+  s = ruled([["♠5", "♥5", "♦5", "♠K"], ["♦6"], ["♣6"], ["♥6", "♥K"]], ["skip"]);
+  s = play(s, ["♠5", "♥5", "♦5"]);
+  assert.equal(matchOf(s).top, null);
+  assert.equal(s.active, 0);
+  // Without the rule a 5 is a plain card.
+  s = ruled([["♠5", "♠K"], ["♦6"], ["♣6"], ["♥6"]], []);
+  s = play(s, ["♠5"]);
+  assert.equal(s.active, 1);
+});
+
+await test("9リバースで回る向きが逆になり、場が流れても試合の終わりまで続く", () => {
+  let s = ruled(
+    [
+      ["♠9", "♠K"],
+      ["♦6", "♦7"],
+      ["♣6", "♣7"],
+      ["♥6", "♥7"],
+    ],
+    ["reverse"],
+  );
+  s = play(s, ["♠9"]);
+  assert.equal(matchOf(s).direction, -1);
+  assert.equal(s.active, 3);
+  for (let n = 0; n < 3; n++) s = transition(s, { type: "pass" });
+  assert.equal(matchOf(s).top, null);
+  assert.equal(matchOf(s).direction, -1);
+  s = play(s, ["♠K"]);
+  assert.equal(s.active, 3);
+});
+
+await test("砂嵐では3の3枚出しが何の上にも出せて場を流し、ルールがなければ出せない", () => {
+  const hands = [
+    ["♠2", "♥2", "♠K"],
+    ["♠3", "♥3", "♦3", "♠Q"],
+    ["♣6", "♣7"],
+    ["♥6", "♥7"],
+  ];
+  let s = ruled(hands, ["sandstorm"]);
+  s = play(s, ["♠2", "♥2"]);
+  const storm = ["♠3", "♥3", "♦3"];
+  assert.ok(actions(s).some((a) => a.type === "play" && a.ids.join() === storm.join()));
+  s = play(s, storm);
+  assert.deepEqual(matchOf(s).lastEffects, ["sandstorm"]);
+  assert.equal(matchOf(s).top, null);
+  assert.equal(s.active, 1);
+  s = play(ruled(hands, []), ["♠2", "♥2"]);
+  assert.ok(!actions(s).some((a) => a.type === "play" && a.ids.length === 3));
+});
+
+await test("4止めでは8切りの直後に同じ枚数の4で止めて親を奪い、誰も止めなければ8切りが通る", () => {
+  const hands = [
+    ["♠8", "♥8", "♠K"],
+    ["♠4", "♥4", "♠Q"],
+    ["♣6", "♣7"],
+    ["♥6", "♥7"],
+  ];
+  let s = ruled(hands, ["stop"]);
+  s = play(s, ["♠8", "♥8"], "8");
+  assert.equal(matchOf(s).cut, true);
+  assert.equal(s.active, 1);
+  const plays = actions(s).filter((a) => a.type === "play");
+  assert.deepEqual(
+    plays.map((a) => a.type === "play" && a.ids),
+    [["♠4", "♥4"]],
+  );
+  s = play(s, ["♠4", "♥4"]);
+  assert.deepEqual(matchOf(s).lastEffects, ["stop"]);
+  assert.equal(matchOf(s).top, null);
+  assert.equal(matchOf(s).cut, false);
+  assert.equal(s.active, 1);
+  s = play(ruled(hands, ["stop"]), ["♠8", "♥8"], "8");
+  for (let n = 0; n < 3; n++) s = transition(s, { type: "pass" });
+  assert.equal(matchOf(s).top, null);
+  assert.equal(s.active, 0);
+  // Without the rule the cut clears the table at once.
+  s = play(ruled(hands, []), ["♠8", "♥8"], "8");
+  assert.equal(matchOf(s).top, null);
+  assert.equal(s.active, 0);
+});
+
+await test("毎ラウンド0〜2個の共有ルールが無料で有効になり、組み合わせもあり、同じルールは買えない", () => {
+  const counts = [0, 0, 0];
+  const pairs = new Set<string>();
+  for (let seed = 1; seed <= 200; seed++) {
+    const s = newGame(seed);
+    assert.ok(s.drawn.length <= 2);
+    assert.equal(new Set(s.drawn).size, s.drawn.length);
+    assert.deepEqual(s.rules, s.drawn);
+    counts[s.drawn.length]++;
+    if (s.drawn.length === 2) pairs.add(s.drawn.slice().sort().join());
+  }
+  assert.ok(
+    counts.every((n) => n >= 30),
+    JSON.stringify(counts),
+  );
+  assert.ok(pairs.size >= 10);
+  let s = newGame(1);
+  for (let seed = 2; !s.drawn.length; seed++) s = newGame(seed);
+  s.phase = "strategy";
+  s.active = 0;
+  s.players[0].gold = 100;
+  const offer = strategyOffers(s).find((o) => o.rule === s.drawn[0])!;
+  assert.equal(offer.enabled, false);
+  assert.equal(place(s, offer.id), s);
+  // The next round draws again, from scratch.
+  s.phase = "settlement";
+  s.receipts = [0, 1, 2, 3].map((id) => ({ id, base: 0, bonus: 0 }));
+  const before = s.drawn;
+  const rounds = Array.from({ length: 6 }, () => {
+    s = transition(s, { type: "continue" });
+    const drawn = s.drawn;
+    s.phase = "settlement";
+    s.receipts = [0, 1, 2, 3].map((id) => ({ id, base: 0, bonus: 0 }));
+    return drawn.join();
+  });
+  assert.ok(rounds.some((r) => r !== before.join()));
 });

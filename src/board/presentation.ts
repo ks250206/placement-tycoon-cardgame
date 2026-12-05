@@ -1,6 +1,6 @@
 import type { Card, LegalAction, Phase, PlayerView, TableState, PlayAction } from "../model.ts";
 import type { BoardModel, Button, ClearingTrick, Command } from "./types.ts";
-import { factions, skills, score } from "../economy.ts";
+import { factions, rules, skills, score } from "../economy.ts";
 import { ranks, suits } from "../market.ts";
 import { tableEffects } from "../match.ts";
 
@@ -22,6 +22,10 @@ export const effectNames = {
   revolution: "革命",
   lock: "縛り",
   back: "11バック",
+  skip: "5スキップ",
+  reverse: "9リバース",
+  sandstorm: "砂嵐",
+  stop: "4止め",
 };
 // A clearing play moves to discard immediately. Keep it visible while the stack leaves the table.
 export function clearedTrick(
@@ -70,6 +74,10 @@ export function contestLine(s: TableState, short = false) {
     : prizes.map((g, i) => i + 1 + "位" + g + "G").join("・");
   const bonus = faction === undefined ? "" : "・1位に" + factions[faction] + "+1";
   return "試合「" + name + "」 " + gold + (short ? "" : bonus);
+}
+// The shared rules on this round, drawn ones first.
+export function ruleLine(s: TableState) {
+  return s.rules.length ? s.rules.map((r) => rules[r]).join("・") : "なし";
 }
 export const hasTurn = (s: TableState) => !["settlement", "finished"].includes(s.phase);
 export function turnName(s: TableState) {

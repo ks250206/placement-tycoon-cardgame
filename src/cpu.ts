@@ -1,7 +1,7 @@
 import type { Action, Card, LegalAction, Player, Skill, TableState } from "./model.ts";
 import { actions } from "./game.ts";
 import { cards, ranks, suits } from "./market.ts";
-import { strategyOffers, type StrategyOffer } from "./economy.ts";
+import { marketOffers, prizes, strategyOffers, type StrategyOffer } from "./economy.ts";
 import { matchOf } from "./match.ts";
 
 // Values chosen by seat-rotated simulation against the earlier CPU and fixed strategies.
@@ -29,8 +29,7 @@ export function cpuAction(s: TableState): Action | undefined {
   const opts = actions(s);
   switch (s.phase) {
     case "market":
-      // A reserved card costs a worker and gold that buy more points in the strategy phase.
-      return pass;
+      return market(s, opts);
     case "contract":
       return contract(s, opts);
     case "scout":
@@ -361,6 +360,47 @@ function equip(s: TableState, opts: LegalAction[]): Action {
     .sort((a, b) => value(b.ids as Skill[]) - value(a.ids as Skill[]))[0];
 }
 
+// How much each card adds to the chance of winning the match, against a 3, and how much each
+// group (a single, set or run to be played) takes from it. Fitted to 48,000 hands in matches
+// between CPUs.
+const rankWeight = [
+    0, -0.018, -0.012, -0.005, 0.004, 0.011, 0.021, 0.036, 0.044, 0.054, 0.068, 0.083, 0.126,
+  ],
+  jokerWeight = 0.228,
+  groupWeight = -0.076;
+// Gold a match win is worth beyond its prize: placing first next round. A market worker is
+// one fewer for the strategy phase, and the last workers are kept for it. Simulation found a
+// low worker cost (about one card a round) beat both buying more and buying nothing.
+const leadValue = 4,
+  workerValue = 0.5,
+  keepWorkers = 3;
+
+// Buy the card that raises the chance of winning the match by more than it costs, giving up
+// the card whose loss costs the least: the weakest single, whose group goes with it.
+function market(s: TableState, opts: LegalAction[]): Action {
+  const p = s.players[s.active];
+  if (s.round === s.rounds || p.workers <= keepWorkers) return pass;
+  const count = (rank: string) => p.hand.filter((c) => c.rank === rank).length;
+  const worth = (c: Card) => (c.rank === "JK" ? jokerWeight : rankWeight[key(c)]);
+  const win = prizes[0] - (prizes[1] + prizes[2] + prizes[3]) / 3 + leadValue;
+  const offers = new Map(marketOffers(s).map((o) => [o.id, o]));
+  let best: { a: Action; net: number } | null = null;
+  for (const a of opts) {
+    if (a.type !== "reserve") continue;
+    const o = offers.get(a.id)!,
+      out = p.hand.find((c) => c.id === a.out)!;
+    // Swapping within one rank changes no group; otherwise the new rank may open a group and
+    // the card given up may close one.
+    const same = out.rank === o.card.rank;
+    const gained = worth(o.card) + (same || count(o.card.rank) ? 0 : groupWeight);
+    const lost =
+      worth(out) + (!same && out.rank !== "JK" && count(out.rank) === 1 ? groupWeight : 0);
+    const net = (gained - lost) * win - o.cost - workerValue;
+    if (net > 0 && (!best || net > best.net)) best = { a, net };
+  }
+  return best?.a ?? pass;
+}
+
 // ---------------------------------------------------------------- strategy
 
 function strategy(s: TableState, opts: LegalAction[]): Action {
@@ -375,6 +415,10 @@ function strategy(s: TableState, opts: LegalAction[]): Action {
   if (left > 0) {
     const invest = find("invest");
     if (invest && 2 * left - invest.cost >= investMargin) return choose(invest);
+    // The 8 cut wins matches against players without it, but not once most rivals hold it.
+    const cut = find("skill8");
+    const rivals = s.players.filter((q, i) => i !== s.active && q.skills.includes("8")).length;
+    if (cut && left >= 4 && rivals <= 1) return choose(cut);
     for (const f of factionTargets(s, p)) {
       if (p.influence[f] >= factionInfluence) continue;
       const o = find("support" + f) ?? find("diplomacy" + f);

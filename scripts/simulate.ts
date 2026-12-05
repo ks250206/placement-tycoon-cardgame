@@ -1,7 +1,8 @@
-import type { Action, PlayerView } from "../src/model.ts";
+import type { Action, PlayerView, Rank } from "../src/model.ts";
 // Rotate each policy through all four seats on the same deal seeds.
 import { newGame, transition, playerView, cpuAction } from "../src/game.ts";
 import { marketOffers, strategyOffers, score } from "../src/economy.ts";
+import { ranks } from "../src/market.ts";
 
 const policies = [
   "カード",
@@ -27,11 +28,15 @@ function decide(s: PlayerView, policy: (typeof policies)[number]): Action | unde
   const p = s.players[s.active];
   if (policy === "状況適応") return cpuAction(s);
   if (s.phase === "market") {
+    // The card policy buys the dearest cards and gives up its lowest ones.
     const options = marketOffers(s)
       .filter((o) => o.enabled)
       .sort((a, b) => b.card.price - a.card.price);
-    return policy === "カード" && p.reserved.length < 2 && options.length
-      ? { type: "reserve", id: options[0].id }
+    const out = p.hand
+      .filter((c) => !p.reserved.some((r) => r.id === c.id))
+      .sort((a, b) => ranks.indexOf(a.rank as Rank) - ranks.indexOf(b.rank as Rank))[0];
+    return policy === "カード" && p.reserved.length < 2 && options.length && out
+      ? { type: "reserve", id: options[0].id, out: out.id }
       : { type: "pass" };
   }
   if (s.phase !== "strategy") return cpuAction(s);

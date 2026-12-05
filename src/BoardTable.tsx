@@ -77,9 +77,11 @@ export default function BoardTable({
     [index, setIndex] = useState(0);
   const [selection, setSelection] = useState<{ game: PlayerView; ids: string[] } | null>(null),
     [giftState, setGiftState] = useState<PlayerView | null>(null),
+    [buyState, setBuyState] = useState<{ game: PlayerView; id: string } | null>(null),
     [inspected, setInspected] = useState<string | null>(null);
   const selected = selection && selection.game === game ? selection.ids : empty,
-    gift = Boolean(game && giftState === game);
+    gift = Boolean(game && giftState === game),
+    buying = buyState && buyState.game === game ? buyState.id : null;
   const model = useMemo<BoardModel | null>(
     () =>
       game && {
@@ -92,9 +94,10 @@ export default function BoardTable({
         sound,
         selected,
         gift,
+        buying,
         inspected,
         options,
-        buttons: controls(game, options, selected, gift),
+        buttons: controls(game, options, selected, gift, buying),
         effects: effectHints(game, options, selected),
         gifts: gift
           ? options.filter(
@@ -102,8 +105,14 @@ export default function BoardTable({
                 a.type === "play" && !!a.gift && sameSet(a.ids, selected),
             )
           : [],
+        swaps: buying
+          ? options.filter(
+              (a): a is Extract<LegalAction, { type: "reserve" }> =>
+                a.type === "reserve" && a.id === buying,
+            )
+          : [],
       },
-    [game, options, flat, zoom, group, page, index, fast, sound, selected, gift, inspected],
+    [game, options, flat, zoom, group, page, index, fast, sound, selected, gift, buying, inspected],
   );
   useEffect(() => {
     let live = true;
@@ -159,6 +168,7 @@ export default function BoardTable({
     if (e.key === "Escape") {
       if (page) open(null);
       else if (gift) activate({ ui: "cancelGift" });
+      else if (buying) activate({ ui: "cancelBuy" });
       else if (selected.length) activate({ ui: "clear" });
       else if (inspected) setInspected(null);
       return;
@@ -251,6 +261,12 @@ export default function BoardTable({
         break;
       case "cancelGift":
         setGiftState(null);
+        break;
+      case "buy":
+        if (game) setBuyState({ game, id: cmd.id });
+        break;
+      case "cancelBuy":
+        setBuyState(null);
         break;
       case "inspect":
         setInspected(inspected === cmd.id ? null : cmd.id);

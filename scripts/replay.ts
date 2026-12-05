@@ -6,7 +6,7 @@ if (
   typeof replay !== "object" ||
   replay === null ||
   !("version" in replay) ||
-  replay.version !== 1 ||
+  replay.version !== 2 ||
   !("seed" in replay) ||
   typeof replay.seed !== "number" ||
   !Number.isInteger(replay.seed) ||

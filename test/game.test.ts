@@ -57,7 +57,8 @@ await test("派閥の同点維持・移転、得点枠共有、共有効果と�
   s = transition(s, { type: "contract", id: 0 });
   s = transition(s, { type: "contract", id: 0 });
   assert.equal(s.players[0].level, 4);
-  assert.equal(marketOffers(s).find((o) => o.id === "♠2")!.cost, 3);
+  // 3G less 2 for the contract and 1 shared, but never below 1G.
+  assert.equal(marketOffers(s).find((o) => o.id === "♠2")!.cost, 1);
 });
 await test("投資と増員は次回から適用、精算の再実行を防止", () => {
   let s = strategy();

@@ -33,7 +33,13 @@ test("タイトルから開始し、札を確保しても上下の表示とタ�
   const header = await menu.screenshot();
   const footer = await done.screenshot();
   await page.getByRole("button", { name: /^♦2 .*Gで確保$/ }).tap();
-  await expect(page.getByRole("button", { name: /あなたの情報、手番、駒 4.*6 G/ })).toBeEnabled();
+  // Buying asks for the hand card that goes back into the deck. The hand fans out, so tap the
+  // part of the leftmost card that the next one does not cover.
+  await expect(page.getByRole("button", { name: "戻る" })).toBeVisible();
+  const giveUp = page.getByRole("button", { name: "♦4を山へ戻す" });
+  const box = (await giveUp.boundingBox())!;
+  await giveUp.tap({ position: { x: box.width * 0.18, y: box.height * 0.6 } });
+  await expect(page.getByRole("button", { name: /あなたの情報、手番、駒 4.*9 G/ })).toBeEnabled();
   expect((await menu.screenshot()).equals(header), "上部の卓メニュー").toBe(true);
   expect((await done.screenshot()).equals(footer), "下部の確保を終えるボタン").toBe(true);
   await menu.tap();

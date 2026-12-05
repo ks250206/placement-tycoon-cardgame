@@ -113,6 +113,45 @@ await test("最終盤は手持ちの金で最も多くの点を取る組み合�
   assert.deepEqual(decide(t), { type: "place", id: "vp0" });
 });
 
+// A market where seat 0 holds the given opening hand. The others are dealt the low cards, so
+// the deck keeps the high ones for sale.
+function marketTable(hand: string[], round = 1) {
+  const s = newGame(1);
+  s.round = round;
+  s.order = [0, 1, 2, 3];
+  s.active = 0;
+  const mine = hand.map(card);
+  const rest = [...cards, card("jokerI"), card("jokerII")].filter((c) => !hand.includes(c.id));
+  rest.sort(
+    (a, b) =>
+      (a.rank === "JK" ? 0 : cards.indexOf(a) % 13) - (b.rank === "JK" ? 0 : cards.indexOf(b) % 13),
+  );
+  s.players.forEach((p, i) => (p.hand = i ? rest.splice(0, 9) : mine));
+  s.pool = rest;
+  s.stock = cards.filter((c) => rest.includes(c)).map((c) => c.id);
+  return s;
+}
+await test("見えている手札と組になる札を買い、組にならない最も弱い札を山へ戻す", () => {
+  const hand = ["♠2", "♥A", "♦A", "♣9", "♥9", "♠Q", "♣Q", "♥4", "♦6"];
+  const s = marketTable(hand);
+  const a = decide(s);
+  assert.ok(a?.type === "reserve");
+  assert.ok(hand.some((id) => card(id).rank === card(a.id).rank));
+  assert.equal(a.out, "♥4");
+  // In the last round the prize can no longer be spent, so nothing is bought.
+  assert.deepEqual(decide(marketTable(hand, 15)), { type: "pass" });
+});
+
+await test("8切りは、ほかに持っている人が1人以下のときに買う", () => {
+  const s = strategyTable(2);
+  s.players[0].gold = 30;
+  s.players[0].investments = 3;
+  assert.deepEqual(decide(s), { type: "place", id: "skill8" });
+  s.players[1].skills = ["8"];
+  s.players[2].skills = ["8"];
+  assert.notDeepEqual(decide(s), { type: "place", id: "skill8" });
+});
+
 await test("序盤は投資し、増員には金を使わない", () => {
   const s = strategyTable(1);
   s.players[0].gold = 30;

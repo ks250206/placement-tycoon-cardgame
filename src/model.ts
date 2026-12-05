@@ -72,6 +72,8 @@ export interface TableState {
   occupied: Record<string, number[]>;
   log: string[];
   receipts: { id: number; base: number; bonus: number }[];
+  // Cards the market still sells: those left in the deck after the opening deal.
+  stock: string[];
   players: Player[];
   pool: (Card | null)[];
   match: Match | null;
@@ -89,7 +91,9 @@ export interface PlayerView extends TableState {
 export type PlayAction = { type: "play"; ids: string[]; skill?: Skill; gift?: string };
 export type Action = (
   | { type: "pass" | "continue" }
-  | { type: "reserve" | "place"; id: string }
+  | { type: "place"; id: string }
+  // Buy a card from the market and put one card from the hand back into the deck.
+  | { type: "reserve"; id: string; out: string }
   | { type: "contract"; id: number | null }
   | { type: "swap"; id: string; slot: number }
   | { type: "equip"; ids: Skill[] }

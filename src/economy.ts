@@ -1,5 +1,5 @@
 import type { GameState, Player, Rule, Skill, TableState } from "./model.ts";
-import { cards } from "./market.ts";
+import { cards, handSize } from "./market.ts";
 
 export interface StrategyOffer {
   id: string;
@@ -40,6 +40,7 @@ function discount(s: TableState, p: Player, category: number, cost: number) {
 }
 export function marketOffers(s: TableState) {
   const p = s.players[s.active];
+  const stock = new Set(s.stock);
   return cards.map((card) => {
     const royal = ["K", "A", "2"].includes(card.rank);
     const cost = royal ? discount(s, p, 0, card.price) : card.price;
@@ -49,9 +50,16 @@ export function marketOffers(s: TableState) {
       card,
       cost,
       owner: owner?.name,
+      // Dealt in the opening hands: the player's own, or someone else's.
+      held: !owner && p.hand.some((c) => c.id === card.id),
+      dealt: !owner && !stock.has(card.id),
       royal,
       enabled:
-        !owner && p.workers > 0 && p.gold >= cost && !p.reserved.some((c) => c.rank === card.rank),
+        stock.has(card.id) &&
+        p.workers > 0 &&
+        p.gold >= cost &&
+        p.hand.length < handSize &&
+        !p.reserved.some((c) => c.rank === card.rank),
     };
   });
 }

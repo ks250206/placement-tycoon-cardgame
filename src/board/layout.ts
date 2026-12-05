@@ -8,7 +8,7 @@ import { marketOffers, strategyOffers, score, factions, skills, slots, level } f
 import { surface, paper, box, plaque, text, shadow, frame, inks, seedRandom } from "./print.ts";
 export const groups = ["経済・勝利点", "共有ルール・スキル", "派閥・外交"];
 const titles = {
-  market: ["Card Market", "配布前のカード確保"],
+  market: ["Card Market", "手札を見てカード確保"],
   dealt: ["Deal & Reveal", "手札の確認"],
   scout: ["Intelligence", "未配布札との交換"],
   strategy: ["Strategy Board", "戦略配置"],
@@ -130,7 +130,23 @@ function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) 
       const x = left + col * cw,
         o = grid.find((o) => o.id === suit + r)!,
         owner = s.players.findIndex((p) => p.name === o.owner);
-      tile(c, x, y, cw - 6, ch, owner >= 0 ? "#d1b680" : o.enabled ? "#f5e4bc" : "#d7c9ab");
+      // Bought cards show the buyer's piece; dealt cards are out of the market.
+      tile(
+        c,
+        x,
+        y,
+        cw - 6,
+        ch,
+        owner >= 0
+          ? "#d1b680"
+          : o.held
+            ? "#cfe0c4"
+            : o.dealt
+              ? "#bdb3a0"
+              : o.enabled
+                ? "#f5e4bc"
+                : "#d7c9ab",
+      );
       if (owner >= 0) {
         shadow(c, x + cw / 2, y + 49, cw * 0.42, 23);
         addPiece(layout, x + (cw - 6) / 2, y + 55, {
@@ -141,7 +157,15 @@ function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) 
       } else text(c, suit, x + (cw - 6) / 2, y + 30, 40, ink);
       text(
         c,
-        owner >= 0 ? "P" + (owner + 1) : o.cost + " G",
+        owner >= 0
+          ? "P" + (owner + 1)
+          : o.held
+            ? "手札"
+            : o.dealt
+              ? layout.portrait
+                ? "済"
+                : "配布済"
+              : o.cost + " G",
         x + (cw - 6) / 2,
         y + 68,
         layout.portrait ? 20 : 22,
@@ -153,8 +177,8 @@ function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) 
         y,
         cw - 6,
         ch,
-        o.id + " " + o.cost + "Gで確保",
-        { type: "reserve", id: o.id },
+        o.id + (o.held ? " 手札" : o.dealt ? " 配布済" : " " + o.cost + "Gで確保"),
+        { ui: "buy", id: o.id },
         !o.enabled,
       );
     });
@@ -163,7 +187,7 @@ function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) 
     c,
     s.players[0].reserved.length
       ? "確保札　" + s.players[0].reserved.map((c) => c.id).join("　")
-      : "確保するカードのマスを選んでください",
+      : "手札と組になる札を選び、山へ戻す手札と入れ替える",
   );
 }
 function factionTracks(

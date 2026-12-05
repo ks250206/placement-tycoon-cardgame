@@ -238,7 +238,7 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
       n = ordered.length;
     const now = performance.now();
     // A fresh deal flies in from the draw pile in the middle of the table.
-    const key = s.round + "/" + (["market", "contract"].includes(s.phase) ? "" : "hand");
+    const key = s.round + "/" + (s.phase === "contract" ? "" : "hand");
     const dealing = key !== handKey && !reduced.matches && n > 0 && shownCards.size === 0;
     handKey = key;
     const pile = { x: m.w / 2, y: m.boardTop + (m.boardBottom - m.boardTop) * 0.42 };
@@ -351,14 +351,17 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
       }
       const canPick = s.active === 0 && ["scout", "match"].includes(s.phase);
       const gift = ui.gifts.find((a) => a.gift === card.id);
+      const swap = ui.swaps.find((a) => a.out === card.id);
       const command: Command | undefined = ui.gift
         ? gift
-        : canPick
-          ? { pick: card.id }
-          : { ui: "inspect", id: card.id };
+        : ui.buying
+          ? swap
+          : canPick
+            ? { pick: card.id }
+            : { ui: "inspect", id: card.id };
       const label =
         card.id +
-        (ui.gift ? "を渡す" : canPick ? "を選択" : "を確認") +
+        (ui.gift ? "を渡す" : ui.buying ? "を山へ戻す" : canPick ? "を選択" : "を確認") +
         (effects.length ? "、発動可能 " + effects.join("・") : "");
       const cs = Math.cos(theta),
         sn = Math.sin(theta),

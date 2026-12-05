@@ -4,6 +4,8 @@ const baseURL = "http://127.0.0.1:4174";
 
 export default defineConfig({
   testDir: "./e2e",
+  // Leaves room for the first frame on a cold software renderer (see e2e/mobile-draft.spec.ts).
+  timeout: 90_000,
   expect: { timeout: 10_000 },
   use: { baseURL, reducedMotion: "reduce" },
   projects: [

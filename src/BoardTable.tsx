@@ -3,6 +3,31 @@ import type { Action, LegalAction, PlayerView, PlayAction } from "./model.ts";
 import type { BoardModel, Command, Page, Tableau, Target } from "./board/types.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { controls, effectHints, phases, turnName, sameSet } from "./board/presentation.ts";
+import { play, setSoundEnabled, soundEnabled, unlockAudio } from "./board/sound.ts";
+
+// Canvas text is painted once into textures, so the display face must be ready first.
+function fontsReady() {
+  if (!document.fonts?.load) return Promise.resolve();
+  const loads = Promise.all(
+    ["400", "700", "900"].map((weight) => document.fonts.load(weight + " 24px Cinzel")),
+  ).then(() => undefined);
+  const timeout = new Promise<void>((resolve) => setTimeout(resolve, 2500));
+  return Promise.race([loads, timeout]).catch(() => undefined);
+}
+function stored(key: string) {
+  try {
+    return localStorage.getItem("placement-tycoon:" + key) === "on";
+  } catch {
+    return false;
+  }
+}
+function store(key: string, value: boolean) {
+  try {
+    localStorage.setItem("placement-tycoon:" + key, value ? "on" : "off");
+  } catch {
+    // Storage can be unavailable in private browsing; the setting still applies now.
+  }
+}
 
 interface Props {
   game: PlayerView | null;
@@ -12,6 +37,7 @@ interface Props {
   toggleFast: () => void;
   save: () => void;
   start: () => void;
+  quit: () => void;
   onPause: (value: boolean) => void;
   onReady: (value: boolean) => void;
 }
@@ -31,6 +57,7 @@ export default function BoardTable({
   toggleFast,
   save,
   start,
+  quit,
   onPause,
   onReady,
 }: Props) {
@@ -42,9 +69,10 @@ export default function BoardTable({
     [targets, setTargets] = useState<Target[]>([]),
     [reading, setReading] = useState(""),
     [attempt, setAttempt] = useState(0);
-  const [flat, setFlat] = useState(false),
+  const [flat, setFlat] = useState(() => stored("flat")),
     [zoom, setZoom] = useState(false),
-    [group, setGroup] = useState(0);
+    [group, setGroup] = useState(0),
+    [sound, setSound] = useState(soundEnabled);
   const [page, setPage] = useState<Page | null>(null),
     [index, setIndex] = useState(0);
   const [selection, setSelection] = useState<{ game: PlayerView; ids: string[] } | null>(null),
@@ -61,6 +89,7 @@ export default function BoardTable({
         page,
         index,
         fast,
+        sound,
         selected,
         gift,
         inspected,
@@ -74,12 +103,12 @@ export default function BoardTable({
             )
           : [],
       },
-    [game, options, flat, zoom, group, page, index, fast, selected, gift, inspected],
+    [game, options, flat, zoom, group, page, index, fast, sound, selected, gift, inspected],
   );
   useEffect(() => {
     let live = true;
-    import("./tableau.ts")
-      .then(({ mountTableau }) => {
+    Promise.all([import("./tableau.ts"), fontsReady()])
+      .then(([{ mountTableau }]) => {
         if (!live || !host.current) return;
         renderer.current = mountTableau(host.current, (hits, description) => {
           setTargets(hits);
@@ -119,20 +148,49 @@ export default function BoardTable({
     setIndex(0);
     onPause(Boolean(value));
   }
-  useEffect(() => {
-    if (!page) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setPage(null);
-        setIndex(0);
-        onPause(false);
+  const shortcuts = useRef<(e: KeyboardEvent) => void>(() => {});
+  // Whether focus last moved by pointer. A clicked button holds focus without being chosen.
+  const pointed = useRef(false);
+  // Enter confirms a chosen play or moves on from a summary, P passes in a match, and Escape
+  // backs out one step. Buttons that end a phase early or restart still need a click.
+  shortcuts.current = (e: KeyboardEvent) => {
+    if (e.key === "Tab") pointed.current = false;
+    if (e.altKey || e.ctrlKey || e.metaKey || status !== "ready") return;
+    if (e.key === "Escape") {
+      if (page) open(null);
+      else if (gift) activate({ ui: "cancelGift" });
+      else if (selected.length) activate({ ui: "clear" });
+      else if (inspected) setInspected(null);
+      return;
+    }
+    if (page || !game || !model) return;
+    // A button reached with Tab keeps its own Enter.
+    if (e.target instanceof HTMLButtonElement && !pointed.current) return;
+    if (e.key === "Enter") {
+      const primary = model.buttons.find(
+        ({ primary, command: c }) =>
+          primary &&
+          (("type" in c && (c.type === "play" || c.type === "continue")) ||
+            ("ui" in c && c.ui === "gift")),
+      );
+      if (primary) {
+        e.preventDefault();
+        activate(primary.command);
       }
-    };
+    } else if ((e.key === "p" || e.key === "P") && game.phase === "match") {
+      const pass = model.buttons.find((b) => "type" in b.command && b.command.type === "pass");
+      if (pass) activate(pass.command);
+    }
+  };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => shortcuts.current(e);
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [page, onPause]);
+  }, []);
   function activate(cmd?: Command) {
     if (!cmd || dragged.current) return;
+    unlockAudio();
+    play("pick" in cmd ? "select" : "click");
     if ("group" in cmd) {
       setGroup(cmd.group);
       return;
@@ -167,7 +225,19 @@ export default function BoardTable({
         break;
       case "flat":
         setFlat(!flat);
+        store("flat", !flat);
         open(null);
+        break;
+      case "sound":
+        setSoundEnabled(!sound);
+        setSound(!sound);
+        if (!sound) play("click");
+        break;
+      case "title":
+        open(null);
+        setSelection(null);
+        setInspected(null);
+        quit();
         break;
       case "zoom":
         setZoom(!zoom);
@@ -199,6 +269,7 @@ export default function BoardTable({
   }
   function pointerDown(e: PointerEvent<HTMLElement>) {
     dragged.current = false;
+    pointed.current = true;
     if (!zoom || page || (e.target instanceof Element && e.target.closest("button[data-front]")))
       return;
     drag.current = {
@@ -283,7 +354,17 @@ export default function BoardTable({
       <span className="sr" id="folio-copy">
         {reading}
       </span>
-      {status === "loading" && <div className="notice">3Dのゲーム卓を準備中…</div>}
+      {status === "loading" && (
+        <div className="notice" role="status">
+          <div className="loader" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
+          <p className="loader-title">Placement Tycoon</p>
+          <p className="loader-copy">3Dのゲーム卓を準備中…</p>
+        </div>
+      )}
       {status === "fallback" && (
         <section className="fallback" role="alert">
           <p>3Dのゲーム卓を開けませんでした。WebGL対応ブラウザで開くか、再度お試しください。</p>

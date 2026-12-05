@@ -3,11 +3,20 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { newGame, actions, playerView, cpuAction, transition } from "./game.ts";
 import BoardTable from "./BoardTable.tsx";
+import "@fontsource/cinzel/latin-400.css";
+import "@fontsource/cinzel/latin-700.css";
+import "@fontsource/cinzel/latin-900.css";
 import "./style.css";
 
 function App() {
   const [game, setGame] = useState<GameState | null>(null),
-    [fast, setFast] = useState(false);
+    [fast, setFast] = useState(() => {
+      try {
+        return localStorage.getItem("placement-tycoon:fast") === "on";
+      } catch {
+        return false;
+      }
+    });
   const [history, setHistory] = useState<Action[]>([]),
     [paused, setPaused] = useState(false),
     [ready, setReady] = useState(false);
@@ -59,12 +68,26 @@ function App() {
       options={options}
       choose={choose}
       fast={fast}
-      toggleFast={() => setFast((f) => !f)}
+      toggleFast={() =>
+        setFast((f) => {
+          try {
+            localStorage.setItem("placement-tycoon:fast", f ? "off" : "on");
+          } catch {
+            // The toggle still applies to this visit.
+          }
+          return !f;
+        })
+      }
       save={save}
       start={() => {
         setPaused(false);
         setHistory([]);
         setGame(newGame());
+      }}
+      quit={() => {
+        setPaused(false);
+        setHistory([]);
+        setGame(null);
       }}
       onReady={setReady}
       onPause={setPaused}

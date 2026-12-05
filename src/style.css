@@ -67,6 +67,80 @@ body,
   inset: 0;
   display: grid;
   place-content: center;
+  justify-items: center;
+  gap: 6px;
+  background: radial-gradient(ellipse at 50% 42%, #2e5a54 0%, #173532 52%, #0a1d1b 100%);
+  text-align: center;
+}
+.loader {
+  position: relative;
+  width: 92px;
+  height: 78px;
+  margin-bottom: 14px;
+}
+.loader span {
+  position: absolute;
+  left: 30px;
+  top: 4px;
+  width: 34px;
+  height: 48px;
+  border-radius: 5px;
+  border: 1.5px solid #e7c878;
+  background: linear-gradient(160deg, #fffaf0, #e8d7b0);
+  box-shadow: 0 6px 14px rgb(0 0 0 / 0.45);
+  transform-origin: 50% 110%;
+  animation: deal 1.6s cubic-bezier(0.45, 0, 0.2, 1) infinite;
+}
+.loader span:nth-child(1) {
+  --fan: -26deg;
+  background: linear-gradient(160deg, #2a4766, #121e2f);
+}
+.loader span:nth-child(2) {
+  --fan: 0deg;
+  animation-delay: 0.12s;
+}
+.loader span:nth-child(3) {
+  --fan: 26deg;
+  animation-delay: 0.24s;
+}
+@keyframes deal {
+  0%,
+  12% {
+    transform: rotate(0deg) translateY(6px);
+    opacity: 0.4;
+  }
+  45%,
+  80% {
+    transform: rotate(var(--fan)) translateY(0);
+    opacity: 1;
+  }
+  100% {
+    transform: rotate(0deg) translateY(6px);
+    opacity: 0.4;
+  }
+}
+.loader-title {
+  margin: 0;
+  font-family: Cinzel, Georgia, serif;
+  font-size: clamp(26px, 6vw, 40px);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background: linear-gradient(180deg, #fff3d0, #e2b65c 70%, #b88a3a);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.loader-copy {
+  margin: 0;
+  color: #cbd3c4;
+  font-size: 14px;
+  letter-spacing: 0.08em;
+}
+@media (prefers-reduced-motion: reduce) {
+  .loader span {
+    animation: none;
+    transform: rotate(var(--fan));
+  }
 }
 .fallback {
   position: absolute;
@@ -77,7 +151,12 @@ body,
   touch-action: pan-y;
 }
 .fallback button {
-  border: 1px solid #a99a6a;
+  border: 1px solid #d6b56a;
+  border-radius: 6px;
   margin: 4px;
-  padding: 8px;
+  padding: 10px 16px;
+  background: linear-gradient(180deg, #ffe7a8, #c8963f);
+  color: #2c2214;
+  font-weight: 700;
+  cursor: pointer;
 }

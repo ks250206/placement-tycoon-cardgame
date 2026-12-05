@@ -377,18 +377,18 @@ function drawMatch(
   const older = pile.length - top.length;
   const count = top.length;
   // Pack older cards close to the centre. The newest combination keeps its corners exposed.
-  const step = Math.min(55, (layout.width * 0.57) / Math.max(1, count - 1));
+  const step = Math.min(72, (layout.width * 0.57) / Math.max(1, count - 1));
   pile.forEach((card, i) => {
     const old = i < older,
       offset = i - older - (count - 1) / 2;
     addPiece(
       layout,
-      old ? mid - 22 + Math.sin(i * 5.7) * 24 : mid + 11 + offset * step,
-      old ? 409 + Math.cos(i * 3.3) * 18 : 402 + Math.abs(offset) * 3,
+      old ? mid - 28 + Math.sin(i * 5.7) * 30 : mid + 14 + offset * step,
+      old ? 404 + Math.cos(i * 3.3) * 20 : 398 + Math.abs(offset) * 4,
       {
         type: "card",
         card,
-        size: 161,
+        size: 196,
         turn: old ? -13 + ((i * 7) % 25) : 4 - offset * 3,
         zone: "played",
         layer: i,
@@ -396,10 +396,10 @@ function drawMatch(
     );
   });
   if (!pile.length) {
-    box(c, mid - 79, 302, 158, 213, 12, null, "#759583", 2);
-    text(c, "♛", mid, 410, 75, "#76917a");
-  } else shadow(c, mid + 8, 434, 147 + (step * (count - 1)) / 2, 135);
-  text(c, last || "最初の札を出してください", mid, 600, last ? 34 : 27, "#f5e8be");
+    box(c, mid - 96, 268, 192, 262, 14, null, "#759583", 2);
+    text(c, "♛", mid, 400, 84, "#76917a");
+  } else shadow(c, mid + 10, 432, 176 + (step * (count - 1)) / 2, 160);
+  text(c, last || "最初の札を出してください", mid, 622, last ? 34 : 27, "#f5e8be");
   const conditions = [
     match.revolution ? "革命中" : "通常",
     match.back && "11バック",
@@ -410,7 +410,7 @@ function drawMatch(
     c,
     clearing ? "場が流れます" : conditions.filter(Boolean).join("　 / 　"),
     mid,
-    687,
+    698,
     29,
     "#e0d2a6",
   );
@@ -594,9 +594,10 @@ export function seatBoard(s: PlayerView, seat: number) {
     frame(c, w, h);
     plaque(c, w / 2, 17, 240, 63, "P" + (seat + 1) + "  ·  " + p.name, 27, inks[seat]);
     text(c, p.workers + " WORKERS", w / 2, 115, 16, "#f0dfb6");
-    shadow(c, 170, 162, 115, 21);
-    shadow(c, 236, 262, 65, 75);
-    shadow(c, 82, 243, 61, 40);
+    // Painted shadows only sit under pieces that are actually on the mat.
+    if (p.workers) shadow(c, 170, 162, 115, 21);
+    if (p.count || s.phase === "market") shadow(c, 236, 262, 65, 75);
+    if (p.gold > 0) shadow(c, 82, 243, 61, 40);
     text(c, p.gold + " G", 90, 324, 28, "#ffe0a0");
     text(c, score(s, seat) + " VP", 239, 324, 27, "#e8d4a8");
   });

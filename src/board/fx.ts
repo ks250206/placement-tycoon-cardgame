@@ -170,7 +170,9 @@ interface Tween {
   duration: number;
   update(t: number, now: number): void;
   done?(): void;
-  persistent?: boolean;
+  // A still tween only needs drawing when it starts and ends, so it never asks for frames
+  // between them. Waits and the reduced-motion notices are still.
+  still?: boolean;
 }
 export interface BurstOptions {
   count?: number;
@@ -414,11 +416,12 @@ export function createFx(reducedMotion: () => boolean) {
     tween({
       start: performance.now(),
       duration: reduced ? 1300 : 1350,
+      still: reduced,
       update(t) {
         const pop = reduced ? 1 : t < 0.15 ? ease.back(t / 0.15) : 1;
         text.scale.set(0.6 + 0.4 * pop);
         text.y = y - (reduced ? 0 : ease.out(t) * rise);
-        text.alpha = t < 0.08 ? t / 0.08 : t > 0.65 ? 1 - (t - 0.65) / 0.35 : 1;
+        text.alpha = reduced ? 1 : t < 0.08 ? t / 0.08 : t > 0.65 ? 1 - (t - 0.65) / 0.35 : 1;
       },
       done: () => text.destroy(true),
     });
@@ -480,14 +483,15 @@ export function createFx(reducedMotion: () => boolean) {
     tween({
       start: performance.now(),
       duration,
+      still: reduced,
       update(t, now) {
         const ms = t * duration;
-        const enter = clamp01(ms / 240),
-          exit = clamp01((ms - (duration - 320)) / 320);
-        group.alpha = reduced ? (exit > 0 ? 1 - exit : 1) : enter * (1 - exit);
+        const enter = reduced ? 1 : clamp01(ms / 240),
+          exit = reduced ? 0 : clamp01((ms - (duration - 320)) / 320);
+        group.alpha = enter * (1 - exit);
         const scale = reduced ? 1 : (1.7 - 0.7 * ease.back(enter)) * (1 + exit * 0.12);
         main.scale.set(scale);
-        caption.alpha = clamp01((ms - 180) / 200);
+        caption.alpha = reduced ? 1 : clamp01((ms - 180) / 200);
         rays.rotation = reduced ? 0 : now / 2400;
         rays.alpha = 0.5 * (1 - exit);
         glow.alpha = 0.55 + 0.25 * Math.sin(ms / 90) * (1 - enter);
@@ -559,6 +563,7 @@ export function createFx(reducedMotion: () => boolean) {
     tween({
       start: shown,
       duration: 3200,
+      still: reduced,
       update(t) {
         if (card.destroyed) return;
         const ms = t * 3200,
@@ -567,7 +572,7 @@ export function createFx(reducedMotion: () => boolean) {
         for (let i = cards.length - 1; i > cards.indexOf(card); i--) y += cards[i].height + 6;
         card.y += (y - card.y) * (reduced ? 1 : 0.25);
         card.x = width - pad - w + (1 - enter) * (w + pad);
-        card.alpha = ms > 2800 ? 1 - (ms - 2800) / 400 : 1;
+        card.alpha = !reduced && ms > 2800 ? 1 - (ms - 2800) / 400 : 1;
       },
       done: () => {
         if (!card.destroyed) card.destroy({ children: true });
@@ -749,7 +754,7 @@ export function createFx(reducedMotion: () => boolean) {
     }
   }
   function schedule(ms: number, run: () => void) {
-    tween({ start: performance.now() + ms, duration: 1, update() {}, done: run });
+    tween({ start: performance.now() + ms, duration: 1, still: true, update() {}, done: run });
   }
   // The title page covers the table, so its drifting dust moves above it.
   function setTitle(on: boolean) {
@@ -795,16 +800,23 @@ export function createFx(reducedMotion: () => boolean) {
       p.sprite.alpha = t < 0.1 ? (t / 0.1) * p.a0 : p.a0 + (p.a1 - p.a0) * t;
       return true;
     });
-    tweens = tweens.filter((tw) => {
+    let moving = false;
+    // Callbacks can start new tweens, which land in the fresh list rather than being dropped.
+    const current = tweens;
+    tweens = [];
+    const kept = current.filter((tw) => {
       if (now < tw.start) return true;
       const t = clamp01((now - tw.start) / tw.duration);
       tw.update(t, now);
-      if (t >= 1 && !tw.persistent) {
+      if (t >= 1) {
         tw.done?.();
         return false;
       }
+      moving ||= !tw.still;
       return true;
     });
+    tweens = kept.concat(tweens);
+    moving ||= tweens.some((tw) => !tw.still && tw.start <= now);
     const ambient = now < ambientUntil && !reducedMotion();
     motes.visible = ambient;
     if (ambient)
@@ -820,7 +832,14 @@ export function createFx(reducedMotion: () => boolean) {
     const shaking = now < shakeUntil;
     const offset = shakeOffset(now);
     world.position.set(offset.x, offset.y);
-    return particles.length > 0 || tweens.length > 0 || shaking || ambient;
+    return particles.length > 0 || moving || shaking || ambient;
+  }
+  // The next time a waiting or still tween needs a frame, for a loop that has gone idle.
+  function due() {
+    let at = Infinity;
+    for (const tw of tweens)
+      at = Math.min(at, tw.start > lastTick ? tw.start : tw.start + tw.duration);
+    return at;
   }
   return {
     world,
@@ -844,7 +863,8 @@ export function createFx(reducedMotion: () => boolean) {
     setTitle,
     wake,
     tick,
-    busy: () => particles.length > 0 || tweens.length > 0,
+    busy: () => particles.length > 0 || tweens.some((tw) => !tw.still),
+    due,
     destroy() {
       world.destroy({ children: true });
       top.destroy({ children: true });

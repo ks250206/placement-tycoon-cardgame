@@ -11,6 +11,9 @@ import type {
 import { deal } from "./market.ts";
 import { factions, rules, level, slots, marketOffers, strategyOffers, place } from "./economy.ts";
 import { legalPlays, matchStart, matchOf, resolvePlay } from "./match.ts";
+import { cpuAction } from "./cpu.ts";
+
+export { cpuAction };
 
 export function newGame(
   seed = crypto.getRandomValues(new Uint32Array(1))[0],
@@ -352,53 +355,6 @@ function applyAction(state: GameState, input: unknown, actor: number): GameState
   return s;
 }
 
-export function cpuAction(s: TableState): Action | undefined {
-  const opts = actions(s),
-    p = s.players[s.active];
-  if (s.phase === "market") {
-    const affordable = marketOffers(s).filter(
-      (o) => o.enabled && o.cost <= 4 && o.cost <= p.gold / 3,
-    );
-    return p.reserved.length < 1 && affordable.length
-      ? { type: "reserve", id: affordable[(s.round * 7 + s.active * 11) % affordable.length].id }
-      : pass;
-  }
-  if (s.phase === "strategy") {
-    const f = (s.active + 1) % 5;
-    const preferences = [
-      "invest",
-      "support" + f,
-      "bank",
-      "skill8",
-      "revolution",
-      "vp2",
-      "vp1",
-      "vp0",
-    ];
-    if (s.round > 4) preferences.unshift("fvp" + f + "-3", "fvp" + f + "-2", "vp2", "vp1", "vp0");
-    if (p.investments && s.round % 3 === 1) preferences.unshift("worker");
-    return (
-      preferences.map((id) => opts.find((a) => a.type === "place" && a.id === id)).find(Boolean) ??
-      pass
-    );
-  }
-  if (s.phase === "match") {
-    const moves = opts.filter((a) => a.type === "play");
-    moves.sort(
-      (a, b) => b.ids.length - a.ids.length || Number(Boolean(b.skill)) - Number(Boolean(a.skill)),
-    );
-    return moves[0] ?? pass;
-  }
-  if (s.phase === "contract")
-    return opts
-      .filter((a) => a.type === "contract")
-      .sort(
-        (a, b) => (b.id === null ? 0 : p.influence[b.id]) - (a.id === null ? 0 : p.influence[a.id]),
-      )[0];
-  if (s.phase === "equip") return opts.at(-1);
-  if (s.phase === "scout") return opts.find((a) => a.type === "swap") ?? pass;
-  return opts[0];
-}
 export function humanAction(state: GameState, a: unknown) {
   if (state.active !== 0) return state;
   return advanceCPU(applyAction(state, a, 0));

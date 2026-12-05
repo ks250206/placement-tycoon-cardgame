@@ -313,11 +313,13 @@ function withSkill(
 
 function contract(s: TableState, opts: LegalAction[]): Action {
   const p = s.players[s.active];
-  // The guilds that pay this player back: the bank bonus and dividend, and a better hand.
+  // The contracts that pay this player back: the bank bonus and dividend, the royalist
+  // discount on the K, A and 2 it buys, and a better hand from scouting.
   const worth = (f: number | null) => {
     if (f === null) return 0;
     const lv = p.influence[f];
     if (f === 2) return Math.min(2, lv) + (lv >= 5 && p.investments ? 1 : 0);
+    if (f === 0) return lv >= 5 ? 2.6 : lv >= 2 ? 1.8 : 0.8;
     if (f === 4) return lv >= 5 ? 1.5 : lv >= 2 ? 1 : 0.3;
     return lv * 0.1;
   };

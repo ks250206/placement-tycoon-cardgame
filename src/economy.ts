@@ -36,7 +36,8 @@ function discount(s: TableState, p: Player, category: number, cost: number) {
   const n = p.uses[category] || 0;
   const strength = level(p, category);
   const personal = n < (category < 2 && strength >= 5 ? 2 : 1) ? Math.min(strength, 2) : 0;
-  return Math.max(1, cost - personal - Number(s.shared[category] && !n));
+  // Royalist discounts may make a card free; other discounts stop at 1G.
+  return Math.max(category === 0 ? 0 : 1, cost - personal - Number(s.shared[category] && !n));
 }
 export function marketOffers(s: TableState) {
   const p = s.players[s.active];

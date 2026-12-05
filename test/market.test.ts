@@ -95,3 +95,22 @@ await test("確保を終えると13枚まで補充し、確保札は手札に残
   assert.equal(Object.hasOwn(view, "seed"), false);
   assert.equal(Object.hasOwn(view, "rng"), false);
 });
+
+await test("王党派の契約は最初のK・A・2を割り引き、KとAは0Gにもなる", () => {
+  let s = start();
+  const p = s.players[0];
+  p.contract = 0;
+  p.level = 2;
+  const king = s.stock.find((id) => id.endsWith("K"));
+  const two = s.stock.find((id) => id.endsWith("2"));
+  const offer = (id: string) => marketOffers(s).find((o) => o.id === id)!;
+  if (king) assert.equal(offer(king).cost, 0);
+  if (two) assert.equal(offer(two).cost, 1);
+  // Only the first royal purchase of the round is discounted.
+  const first = king ?? two!;
+  s = transition(s, { type: "reserve", id: first, out: p.hand[0].id });
+  s.active = 0;
+  const next = s.stock.find((id) => /[KA2]$/.test(id) && id.slice(1) !== first.slice(1))!;
+  assert.equal(offer(next).cost, cards.find((c) => c.id === next)!.price);
+  assert.ok(king || two);
+});

@@ -19,7 +19,18 @@ export type Command =
   | { ui: "index"; index: number }
   | { ui: "inspect"; id: string }
   | {
-      ui: "close" | "fast" | "flat" | "zoom" | "clear" | "gift" | "cancelGift" | "save" | "start";
+      ui:
+        | "close"
+        | "fast"
+        | "flat"
+        | "zoom"
+        | "clear"
+        | "gift"
+        | "cancelGift"
+        | "save"
+        | "start"
+        | "sound"
+        | "title";
     };
 export interface Button {
   label: string;
@@ -33,6 +44,7 @@ export interface BoardModel {
   page: Page | null;
   index: number;
   fast: boolean;
+  sound: boolean;
   selected: string[];
   gift: boolean;
   inspected: string | null;
@@ -65,6 +77,7 @@ interface Hit {
 export type ScreenHit = Hit & (Rect | { corners: Point[]; raisedCorners?: Point[] });
 export interface Target extends Hit, Rect {
   style: CSSProperties;
+  points?: Point[];
 }
 export interface BoardTarget extends Hit {
   x: number;

@@ -16,6 +16,7 @@
     "simulate": "node scripts/simulate.ts"
   },
   "dependencies": {
+    "@fontsource/cinzel": "5.3.0",
     "pixi.js": "7.4.3",
     "pixi3d": "2.5.0",
     "react": "19.3.1",

@@ -153,9 +153,23 @@ export function titleFace(c: CanvasRenderingContext2D, m: ReturnType<typeof titl
     shadow(c, m.fanX + 12, m.fanY + m.cardWidth * 0.5, m.cardWidth * 1.45, m.cardWidth * 0.44);
     const x = wide ? 18 : 185,
       align = wide ? "left" : "center";
-    const size = wide ? 90 : 60;
-    line(c, "Placement", x, wide ? 110 : 266, size, "#f6ecd5", align, serif, 600);
-    line(c, "Tycoon", x, wide ? 194 : 327, wide ? 107 : 78, "#edcf91", align, serif, 600);
+    const size = wide ? 72 : 46;
+    line(c, "Placement", x + (wide ? 4 : 0), wide ? 118 : 268, size, "#f6ecd5", align, serif, 700);
+    const gilt = c.createLinearGradient(0, wide ? 150 : 300, 0, wide ? 240 : 352);
+    gilt.addColorStop(0, "#fff1c4");
+    gilt.addColorStop(0.5, "#e8c06a");
+    gilt.addColorStop(1, "#b5863a");
+    c.save();
+    c.shadowColor = "rgba(0,0,0,.45)";
+    c.shadowBlur = 18;
+    c.shadowOffsetY = 4;
+    line(c, "Tycoon", x, wide ? 196 : 327, wide ? 104 : 70, "#edcf91", align, serif, 900);
+    c.restore();
+    c.font = "900 " + (wide ? 104 : 70) + "px " + serif;
+    c.textAlign = align;
+    c.textBaseline = "middle";
+    c.fillStyle = gilt;
+    c.fillText("Tycoon", x, wide ? 196 : 327);
     line(
       c,
       "大富豪 × ワーカープレイスメント",

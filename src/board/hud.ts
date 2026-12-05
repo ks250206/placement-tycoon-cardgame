@@ -5,7 +5,7 @@ import { phases, turnName, hasTurn, seatInfo } from "./presentation.ts";
 import { box, context2D, text } from "./print.ts";
 
 export const sans = '"Noto Sans CJK JP","Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif';
-export const serif = 'Georgia,"Yu Mincho","Noto Serif CJK JP",serif';
+export const serif = 'Cinzel,Georgia,"Yu Mincho","Noto Serif CJK JP",serif';
 const light = "#f8efd9",
   muted = "#c1c4b1",
   gold = "#eac777";
@@ -63,10 +63,18 @@ export function button(
   primary = false,
   fontSize = 15,
 ) {
+  // A darker lip below and a bright bevel above make the buttons read as pressable.
+  box(c, x, y + 2, w, h, 6, primary ? "#7a5520" : "#0c1513");
   const fill = primary
-    ? gradient(c, x, y, 0, h, "#f4d995", "#c79a50")
-    : gradient(c, x, y, 0, h, "#31413e", "#20322f");
-  box(c, x, y, w, h, 5, fill, primary ? "#f6e3ae" : "#7c8068", 1.2);
+    ? gradient(c, x, y, 0, h, "#ffe7a8", "#c8963f")
+    : gradient(c, x, y, 0, h, "#3a4d49", "#1d2d2a");
+  box(c, x, y, w, h, 6, fill, primary ? "#fff0c0" : "#8a8e72", 1.2);
+  c.save();
+  c.beginPath();
+  c.roundRect(x + 1.5, y + 1.5, w - 3, h * 0.46, [5, 5, 2, 2]);
+  c.fillStyle = primary ? "rgba(255,255,240,.32)" : "rgba(255,255,255,.07)";
+  c.fill();
+  c.restore();
   line(
     c,
     caption,
@@ -79,6 +87,67 @@ export function button(
     700,
     w - 8,
   );
+}
+export type StatIcon = "worker" | "coin" | "star" | "cards";
+export function statIcon(
+  c: CanvasRenderingContext2D,
+  kind: StatIcon,
+  x: number,
+  y: number,
+  size: number,
+) {
+  c.save();
+  c.translate(x, y);
+  const r = size / 2;
+  if (kind === "coin") {
+    const g = c.createLinearGradient(-r, -r, r, r);
+    g.addColorStop(0, "#fff0a8");
+    g.addColorStop(0.5, "#eab84c");
+    g.addColorStop(1, "#a06a1d");
+    c.beginPath();
+    c.arc(0, 0, r, 0, Math.PI * 2);
+    c.fillStyle = g;
+    c.fill();
+    c.beginPath();
+    c.arc(0, 0, r * 0.62, 0, Math.PI * 2);
+    c.strokeStyle = "rgba(120,72,18,.8)";
+    c.lineWidth = Math.max(1, size * 0.09);
+    c.stroke();
+  } else if (kind === "star") {
+    c.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const k = i % 2 ? r * 0.45 : r,
+        a = -Math.PI / 2 + (i * Math.PI) / 5;
+      c.lineTo(Math.cos(a) * k, Math.sin(a) * k + r * 0.06);
+    }
+    c.closePath();
+    const g = c.createLinearGradient(0, -r, 0, r);
+    g.addColorStop(0, "#fff3b0");
+    g.addColorStop(1, "#e59a26");
+    c.fillStyle = g;
+    c.fill();
+  } else if (kind === "cards") {
+    for (const [dx, rot, fill] of [
+      [-r * 0.25, -0.22, "#c9b48a"],
+      [r * 0.2, 0.14, "#f6eedb"],
+    ] as const) {
+      c.save();
+      c.translate(dx, 0);
+      c.rotate(rot);
+      box(c, -r * 0.55, -r * 0.8, r * 1.1, r * 1.6, r * 0.18, fill, "#6d5a3c", 1);
+      c.restore();
+    }
+  } else {
+    c.beginPath();
+    c.arc(0, -r * 0.52, r * 0.34, 0, Math.PI * 2);
+    c.moveTo(-r * 0.85, r);
+    c.quadraticCurveTo(-r * 0.75, -r * 0.1, 0, -r * 0.12);
+    c.quadraticCurveTo(r * 0.75, -r * 0.1, r * 0.85, r);
+    c.closePath();
+    c.fillStyle = "#d9e2d2";
+    c.fill();
+  }
+  c.restore();
 }
 function region(
   x: number,
@@ -174,13 +243,21 @@ export function hudLayout(w: number, h: number, s: PlayerView, ui: BoardModel) {
   };
 }
 export type HudLayout = ReturnType<typeof hudLayout>;
+export function seatRect(m: HudLayout, i: number): Rect {
+  return {
+    x: m.inset + (i % m.cols) * (m.tileW + m.gap),
+    y: m.gridY + Math.floor(i / m.cols) * (m.tileH + m.gap),
+    w: m.tileW,
+    h: m.tileH,
+  };
+}
 export function header(
   c: CanvasRenderingContext2D,
   m: HudLayout,
   s: PlayerView,
   hits: ScreenHit[],
 ) {
-  const { w, pad, topBar, gridY, inset, tileW, tileH, gap, cols, narrow, short } = m;
+  const { w, pad, topBar, tileW, tileH, narrow, short } = m;
   c.fillStyle = gradient(c, 0, 0, w, topBar, "#142e2e", "#142321");
   c.fillRect(0, 0, w, topBar);
   lineAcross(c, 0, topBar - 2, w, "#a88b50");
@@ -229,8 +306,7 @@ export function header(
   button(c, mx, ty, mw, turnH, narrow || short ? "メニュー" : "☰  卓メニュー");
   hits.push(region(mx, ty, mw, turnH, "卓メニュー", { ui: "menu", page: "menu" }));
   s.players.forEach((p, i) => {
-    const x = inset + (i % cols) * (tileW + gap),
-      y = gridY + Math.floor(i / cols) * (tileH + gap);
+    const { x, y } = seatRect(m, i);
     const info = seatInfo(s, i),
       active = hasTurn(s) && i === s.active;
     box(
@@ -250,6 +326,11 @@ export function header(
     if (labelX !== px)
       line(c, "P" + (i + 1), px, y + m.namesY, 10, seatColors[i], "left", serif, 700);
     line(c, p.name, labelX, y + m.namesY, short ? 12 : narrow ? 14 : 17, light);
+    const scores = s.players.map((_, j) => score(s, j));
+    if (scores[i] > 0 && scores[i] === Math.max(...scores)) {
+      const nx = labelX + widthOf(p.name, short ? 12 : narrow ? 14 : 17) + 6;
+      text(c, "♛", nx + 7, y + m.namesY, short ? 12 : 15, gold);
+    }
     if (info.state) {
       const sw = short ? 31 : 36;
       box(c, x + tileW - sw - 7, y + 4, sw, short ? 14 : 19, 4, active ? "#e2c57e" : "#39453e");
@@ -263,27 +344,41 @@ export function header(
         "center",
       );
     }
+    const showCards = ["match", "dealt", "equip", "scout", "settlement", "finished"].includes(
+      s.phase,
+    );
     const infoLine =
-      (["match", "dealt", "equip", "scout", "settlement", "finished"].includes(s.phase)
-        ? "手札 " + info.count + "枚"
-        : "駒 " + info.workers) +
+      (showCards ? "手札 " + info.count + "枚" : "駒 " + info.workers) +
       "   ·   " +
       info.gold +
       " G   ·   " +
       info.vp +
       " VP";
-    line(
-      c,
-      infoLine,
-      px,
-      y + m.statsY,
-      short ? 10 : narrow ? 11 : 13,
-      "#e4e5d3",
-      "left",
-      sans,
-      500,
-      tileW - 17,
-    );
+    // Icons carry the units, so each figure stays legible on the narrow phone tiles.
+    const size = short ? 10 : narrow ? 11 : 13,
+      icon = size + 3;
+    let sx = px;
+    const stats: [StatIcon, string, string][] = [
+      [
+        showCards ? "cards" : "worker",
+        String(showCards ? info.count : info.workers),
+        showCards ? "枚" : "",
+      ],
+      ["coin", String(info.gold), "G"],
+      ["star", String(info.vp), "VP"],
+    ];
+    for (const [kind, value, unit] of stats) {
+      if (sx > x + tileW - 30) break;
+      statIcon(c, kind, sx + icon / 2, y + m.statsY, icon);
+      sx += icon + 4;
+      line(c, value, sx, y + m.statsY, size + 1, "#f4f0de", "left", sans, 700);
+      sx += widthOf(value, size + 1, 700) + 2;
+      if (unit) {
+        line(c, unit, sx, y + m.statsY + 1, size - 2, "#b9bea9", "left", sans, 600);
+        sx += widthOf(unit, size - 2) + 2;
+      }
+      sx += narrow ? 9 : 16;
+    }
     let bx = px + 25,
       by = y + m.badgeY;
     line(c, "装備", px, by + m.badgeH / 2, m.font - 1, muted);
@@ -491,10 +586,12 @@ export function modal(
       ["CPU早送り " + (ui.fast ? "ON" : "OFF"), { ui: "fast" }],
       [ui.flat ? "斜め視点へ" : "真上から見る", { ui: "flat" }],
       [ui.zoom ? "全景に戻す" : "盤面を拡大", { ui: "zoom" }],
+      ["効果音 " + (ui.sound ? "ON" : "OFF"), { ui: "sound" }],
+      ["タイトルへ戻る", { ui: "title" }],
     ];
     const gap = 8,
       cw = (w - pad * 2 - gap) / 2,
-      ch = Math.min(49, (h - top - pad - 16) / 3);
+      ch = Math.min(49, (h - top - pad - 16) / 4 - gap * 0.75);
     items.forEach(([label, cmd], i) =>
       close(pad + (i % 2) * (cw + gap), top + Math.floor(i / 2) * (ch + gap), cw, ch, label, cmd),
     );

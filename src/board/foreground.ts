@@ -16,6 +16,27 @@ import { surface, cardFace, back, box } from "./print.ts";
 import { titleLayout, titleFace, titleCards } from "./title.ts";
 import { header, footer, modal, phaseBanner, hudLayout } from "./hud.ts";
 import { sortedHand } from "./presentation.ts";
+import { play as sfx } from "./sound.ts";
+
+interface Pose2D {
+  x: number;
+  y: number;
+  z: number;
+  rot: number;
+  scale: number;
+}
+interface HandCard {
+  group: Container3D;
+  id: string;
+  tilt: number;
+  rest: Pose2D;
+  target: Pose2D;
+  offset: Pose2D;
+  start: number;
+  duration: number;
+  shown: Pose2D;
+}
+const zero = (): Pose2D => ({ x: 0, y: 0, z: 0, rot: 0, scale: 0 });
 
 function destroyChildren(parent: Container3D) {
   for (const item of parent.removeChildren()) item.destroy({ children: true });
@@ -118,13 +139,63 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
   let m: HudLayout,
     s: PlayerView,
     ui: BoardModel,
-    cards: { group: Container3D; x: number; y: number; baseZ: number; lift: number; id: string }[] =
-      [],
+    cards: HandCard[] = [],
     stars: { node: Mesh3D; k: number; i: number; width: number; height: number }[] = [],
     activeBanner: Mesh3D,
+    bannerSheen: Mesh3D,
     bannerKey: string,
-    bannerTime = -Infinity;
+    bannerTime = -Infinity,
+    handKey = "",
+    titleCardsShown: { group: Container3D; x: number; y: number; z: number; i: number }[] = [];
+  // Where each hand card was last drawn, so a new layout can glide from there.
+  let shownCards = new Map<string, Pose2D>();
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+  function place(card: HandCard, now: number) {
+    const t = card.duration ? Math.max(0, Math.min(1, (now - card.start) / card.duration)) : 1;
+    const k = 1 - (t < 0 ? 0 : 1 - (1 - t) ** 3);
+    const p = card.target,
+      o = card.offset;
+    const shown = {
+      x: p.x + o.x * k,
+      y: p.y + o.y * k,
+      z: p.z,
+      rot: p.rot + o.rot * k,
+      scale: p.scale + o.scale * k,
+    };
+    card.shown = shown;
+    card.group.position.set(shown.x - m.w / 2, m.h / 2 - shown.y, shown.z);
+    card.group.rotationQuaternion.setEulerAngles(card.tilt, 0, shown.rot);
+    card.group.scale.set(shown.scale);
+    return t < 1;
+  }
+  function retarget(card: HandCard, next: Pose2D, duration: number, now = performance.now()) {
+    const from = card.shown;
+    card.target = next;
+    card.offset = {
+      x: from.x - next.x,
+      y: from.y - next.y,
+      z: 0,
+      rot: from.rot - next.rot,
+      scale: from.scale - next.scale,
+    };
+    card.start = now;
+    card.duration = reduced.matches ? 0 : duration;
+    place(card, now);
+  }
+  const shadowInk = () =>
+    ink(
+      "card-shadow",
+      () =>
+        surface(240, 320, (c) => {
+          c.shadowColor = "rgba(10,5,2,.62)";
+          c.shadowBlur = 16;
+          c.shadowOffsetX = 1000;
+          c.shadowOffsetY = 4;
+          box(c, 22 - 1000, 22, 196, 272, 16, "#000");
+        }),
+      undefined,
+      true,
+    );
   function stamp(
     parent: Container3D,
     key: string,
@@ -159,9 +230,18 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
     return m.short ? 11 : Math.min(23, m.handH * 0.15);
   }
   function makeHands(hits: ScreenHit[]) {
-    if (!m.handH) return;
+    if (!m.handH) {
+      shownCards = new Map();
+      return;
+    }
     const ordered = sortedHand(s.players[0].hand),
       n = ordered.length;
+    const now = performance.now();
+    // A fresh deal flies in from the draw pile in the middle of the table.
+    const key = s.round + "/" + (["market", "contract"].includes(s.phase) ? "" : "hand");
+    const dealing = key !== handKey && !reduced.matches && n > 0 && shownCards.size === 0;
+    handKey = key;
+    const pile = { x: m.w / 2, y: m.boardTop + (m.boardBottom - m.boardTop) * 0.42 };
     const width = m.cardW,
       height = m.handH,
       radius = Math.max(width * 7.5, m.w * 0.99);
@@ -183,6 +263,7 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
       const tilt = 5,
         rot = (-theta * 180) / Math.PI;
       group.rotationQuaternion.setEulerAngles(tilt, 0, rot);
+      plane(group, shadowInk(), width * 0.05, -height * 0.05, -0.6, width * 1.12, height * 1.1);
       const edged = selected || effects.length;
       const rim = ink("rim-" + (selected ? "jade" : edged ? "gold" : "plain"), () =>
         surface(216, 300, (c, w, h) =>
@@ -197,9 +278,53 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
       const face = ink("hand-" + card.id + "-" + personal, () => cardFace(card, personal));
       plane(group, face, 0, 0, 2.3, width, height);
       const lift = selected ? (m.short ? 12 : 20) : 0;
-      const pos = { group, x, y, baseZ: 10 + i * 3, lift, id: card.id };
-      cards.push(pos);
-      group.position.set(x - m.w / 2, m.h / 2 - y + lift, pos.baseZ);
+      const rest = { x, y: y - lift, z: 10 + i * 3, rot, scale: 1 };
+      const entry: HandCard = {
+        group,
+        id: card.id,
+        tilt,
+        rest,
+        target: rest,
+        offset: zero(),
+        start: now,
+        duration: 0,
+        shown: rest,
+      };
+      cards.push(entry);
+      const before = shownCards.get(card.id);
+      if (dealing) {
+        entry.shown = {
+          x: pile.x,
+          y: pile.y,
+          z: rest.z,
+          rot: rot + (i % 2 ? 24 : -18),
+          scale: 0.45,
+        };
+        retarget(entry, rest, 460, now + i * 55);
+        sfx("deal", (i * 55 + 120) / 1000);
+      } else if (before) {
+        entry.shown = before;
+        retarget(entry, rest, 300, now);
+      } else if (shownCards.size && !reduced.matches) {
+        entry.shown = { ...rest, y: rest.y + height * 0.8, scale: 0.9 };
+        retarget(entry, rest, 380, now);
+      } else place(entry, now);
+      if (selected) {
+        const jade = ink(
+          "card-jade",
+          () =>
+            surface(248, 332, (c, w, h) => {
+              c.shadowBlur = 16;
+              c.shadowColor = "#6dffc0";
+              box(c, 16, 16, w - 32, h - 32, 12, null, "#a8ffd8", 7);
+            }),
+          undefined,
+          true,
+        );
+        jade.blendMode = BLEND_MODES.ADD;
+        jade.depthMask = false;
+        plane(group, jade, 0, 0, -0.9, width * 1.18, height * 1.14);
+      }
       if (effects.length) {
         const halo = ink(
           "card-aura",
@@ -272,9 +397,11 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
     const { width: w, height: h } = app.screen;
     camera.aspect = w / h;
     camera.orthographicSize = h / 2;
+    shownCards = new Map(cards.map((c) => [c.id, c.shown]));
     for (const layer of [fixed, hand, popup, announcement, focus]) destroyChildren(layer);
     cards = [];
     stars = [];
+    titleCardsShown = [];
   }
   function showTitle(page: TitlePage) {
     prepare();
@@ -298,6 +425,9 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
         hand.addChild(group);
         group.position.set(x - w / 2, h / 2 - y, 62 + i * cw * 0.18);
         group.rotationQuaternion.setEulerAngles(13, -9 + i * 3, 4 - offset * 15);
+        titleCardsShown.push({ group, x: x - w / 2, y: h / 2 - y, z: 62 + i * cw * 0.18, i });
+        const shadow = shadowInk();
+        plane(group, shadow, cw * 0.06, -ch * 0.06, -2.5, cw * 1.14, ch * 1.12);
         const edge = new Mesh3D(cube, gilding);
         edge.scale.set(cw * 0.49, ch * 0.49, 1.7);
         group.addChild(edge);
@@ -344,7 +474,7 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
       );
       hits.length = 0;
       const mw = Math.min(w - 14, 650),
-        mh = Math.min(h - 14, ui.page === "menu" ? (m.short ? 201 : 267) : 428);
+        mh = Math.min(h - 14, ui.page === "menu" ? (m.short ? 252 : 322) : 428);
       const rect = { x: (w - mw) / 2, y: (h - mh) / 2, w: mw, h: mh };
       stamp(popup, "menu", rect.x, rect.y, 400, mw, mh, (c) => {
         reading = modal(c, m, s, ui, hits, rect);
@@ -360,42 +490,78 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
     activeBanner = stamp(announcement, "phase", (w - bw) / 2, (h - bh) / 2, 490, bw, bh, (c) =>
       phaseBanner(c, bw, bh, s),
     );
+    const sheen = ink(
+      "banner-sheen",
+      () =>
+        surface(160, 128, (c, sw, sh) => {
+          const g = c.createLinearGradient(0, 0, sw, 0);
+          g.addColorStop(0, "rgba(255,240,200,0)");
+          g.addColorStop(0.5, "rgba(255,244,214,.55)");
+          g.addColorStop(1, "rgba(255,240,200,0)");
+          c.fillStyle = g;
+          c.fillRect(0, 0, sw, sh);
+        }),
+      undefined,
+      true,
+    );
+    sheen.blendMode = BLEND_MODES.ADD;
+    sheen.depthMask = false;
+    bannerSheen = plane(announcement, sheen, 0, 0, 495, bh * 0.9, bh * 0.86);
     tick(performance.now());
     return { hits, metrics: m, reading };
   }
-  function noteFocus(hit: Target | null | undefined, keyboard = false) {
-    destroyChildren(focus);
+  // Keyboard focus and pointer hover raise a card; the glow for other targets is drawn by the FX layer.
+  function noteFocus(hit: Target | null | undefined, _keyboard = false) {
     const id = hit?.card ?? null;
-    if (hit && !id) {
-      const x = hit.x,
-        y = hit.y,
-        w = hit.w,
-        h = hit.h;
-      if (h > 2 && w > 2)
-        stamp(focus, "focus", x, y, 452, w, h, (c) =>
-          box(c, 2, 2, w - 4, h - 4, 4, null, keyboard ? "#fff1a5" : "#efd58d", keyboard ? 3 : 2),
-        );
-    }
-
+    const now = performance.now();
     for (const p of cards) {
       const on = p.id === id || (ui.inspected === p.id && !id);
-      const lift = p.lift + (on ? inspectionLift() : 0);
-      p.group.position.set(p.x - m.w / 2, m.h / 2 - p.y + lift, on ? 103 : p.baseZ);
-      p.group.scale.set(on ? 1.055 : 1);
+      const next = on
+        ? { ...p.rest, y: p.rest.y - inspectionLift(), z: 103, scale: 1.055 }
+        : p.rest;
+      if (next.y !== p.target.y || next.scale !== p.target.scale || next.z !== p.target.z)
+        retarget(p, next, 140, now);
     }
+  }
+  function titleTick(now: number) {
+    if (reduced.matches || !titleCardsShown.length) return false;
+    for (const c of titleCardsShown) {
+      const k = now / 1000 + c.i * 0.9;
+      c.group.position.set(c.x + Math.sin(k * 0.7) * 3, c.y + Math.sin(k * 1.1) * 7, c.z);
+      const offset = c.i - 1.5;
+      c.group.rotationQuaternion.setEulerAngles(
+        13 + Math.sin(k * 0.8) * 2.5,
+        -9 + c.i * 3 + Math.sin(k * 0.6) * 4,
+        4 - offset * 15 + Math.sin(k * 0.9) * 1.6,
+      );
+    }
+    return true;
   }
   function tick(now: number) {
     if (!m || !activeBanner) return false;
+    let moving = false;
+    for (const c of cards) moving = place(c, now) || moving;
     const age = now - bannerTime,
       duration = reduced.matches ? 1150 : 1490;
     const showing = !ui.page && age >= 0 && age < duration;
     activeBanner.visible = showing;
+    bannerSheen.visible = showing && !reduced.matches;
     if (showing) {
-      const speed = reduced.matches
-        ? 1
-        : Math.min(1, Math.max(0.02, age / 150), Math.max(0.02, (duration - age) / 200));
-      activeBanner.scale.y =
-        (Math.min(m.short ? 82 : 114, Math.min(m.w * 0.86, 557) * 0.26) / 2) * speed;
+      const full = Math.min(m.short ? 82 : 114, Math.min(m.w * 0.86, 557) * 0.26) / 2,
+        bw = Math.min(m.w * 0.86, 557);
+      const enter = Math.min(1, age / 260),
+        exit = Math.max(0, (age - (duration - 220)) / 220);
+      const back = 1 + 2.2 * (enter - 1) ** 3 + 1.2 * (enter - 1) ** 2;
+      activeBanner.scale.y = reduced.matches
+        ? full
+        : full * Math.max(0.02, Math.min(1.04, back) * (1 - exit));
+      activeBanner.scale.x = reduced.matches
+        ? bw / 2
+        : (bw / 2) * (0.82 + 0.18 * Math.min(1, back)) * (1 + exit * 0.06);
+      const sweep = Math.max(0, Math.min(1, (age - 220) / 620));
+      bannerSheen.position.x = (sweep - 0.5) * bw * 1.05;
+      bannerSheen.position.y = activeBanner.position.y;
+      bannerSheen.visible &&= sweep > 0 && sweep < 1;
     }
     const dynamic = stars.length > 0 && !ui.page && !reduced.matches;
     if (dynamic || reduced.matches) {
@@ -416,10 +582,11 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
         a.node.scale.set(size / 2, size / 2, 1);
       }
     }
-    return showing || dynamic;
+    return showing || dynamic || moving;
   }
   return {
     showTitle,
+    titleTick,
     update,
     tick,
     noteFocus,

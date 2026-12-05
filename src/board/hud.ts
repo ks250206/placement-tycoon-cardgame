@@ -414,7 +414,11 @@ function hint(s: PlayerView, ui: BoardModel): string {
   if (s.phase === "settlement") return "順位賞金と連敗ボーナス";
   if (s.active !== 0) return s.players[s.active].name + " が考えています";
   if (ui.gift) return "7渡し  ·  渡す手札を1枚選択";
-  if (ui.buying) return ui.buying + " を確保  ·  山へ戻す手札を1枚選択";
+  if (ui.buying)
+    return (
+      (ui.buying.startsWith("joker") ? "ジョーカー" : ui.buying) +
+      " を確保  ·  山へ戻す手札を1枚選択"
+    );
   if (s.phase === "match") {
     if (ui.selected.length) {
       const names = [...new Set(ui.selected.flatMap((id) => ui.effects.get(id) ?? []))];

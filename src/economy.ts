@@ -1,5 +1,5 @@
 import type { GameState, Player, Rule, Skill, TableState } from "./model.ts";
-import { cards, handSize } from "./market.ts";
+import { handSize, jokerPrice, wares } from "./market.ts";
 
 export interface StrategyOffer {
   id: string;
@@ -42,9 +42,12 @@ function discount(s: TableState, p: Player, category: number, cost: number) {
 export function marketOffers(s: TableState) {
   const p = s.players[s.active];
   const stock = new Set(s.stock);
-  return cards.map((card) => {
+  // The winner of the last match, who places first, may not buy a joker.
+  const barred = s.round > 1 && s.order[0] === s.active;
+  return wares.map((card) => {
     const royal = ["K", "A", "2"].includes(card.rank);
-    const cost = royal ? discount(s, p, 0, card.price) : card.price;
+    const price = card.rank === "JK" ? jokerPrice : card.price;
+    const cost = royal ? discount(s, p, 0, price) : price;
     const owner = s.players.find((q) => q.reserved.some((c) => c.id === card.id));
     return {
       id: card.id,
@@ -55,7 +58,9 @@ export function marketOffers(s: TableState) {
       held: !owner && p.hand.some((c) => c.id === card.id),
       dealt: !owner && !stock.has(card.id),
       royal,
+      barred: card.rank === "JK" && barred,
       enabled:
+        !(card.rank === "JK" && barred) &&
         stock.has(card.id) &&
         p.workers > 0 &&
         p.gold >= cost &&

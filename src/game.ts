@@ -8,7 +8,7 @@ import type {
   Skill,
   TableState,
 } from "./model.ts";
-import { cards, dealOpening, dealRest } from "./market.ts";
+import { dealOpening, dealRest, wares } from "./market.ts";
 import { factions, rules, level, slots, marketOffers, strategyOffers, place } from "./economy.ts";
 import { legalPlays, matchStart, matchOf, resolvePlay } from "./match.ts";
 import { cpuAction } from "./cpu.ts";
@@ -323,7 +323,7 @@ function applyAction(state: GameState, input: unknown, actor: number): GameState
           1,
         )[0];
         s.pool.push(out);
-        s.stock = cards
+        s.stock = wares
           .filter((c) => c.id !== o.id && (s.stock.includes(c.id) || c.id === out.id))
           .map((c) => c.id);
         p.workers--;

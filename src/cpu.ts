@@ -395,7 +395,9 @@ function market(s: TableState, opts: LegalAction[]): Action {
     // Swapping within one rank changes no group; otherwise the new rank may open a group and
     // the card given up may close one.
     const same = out.rank === o.card.rank;
-    const gained = worth(o.card) + (same || count(o.card.rank) ? 0 : groupWeight);
+    // A joker is always a play of its own.
+    const grouped = o.card.rank !== "JK" && count(o.card.rank) > 0;
+    const gained = worth(o.card) + (same || grouped ? 0 : groupWeight);
     const lost =
       worth(out) + (!same && out.rank !== "JK" && count(out.rank) === 1 ? groupWeight : 0);
     const net = (gained - lost) * win - o.cost - workerValue;

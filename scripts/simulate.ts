@@ -31,7 +31,7 @@ function decide(s: PlayerView, policy: (typeof policies)[number]): Action | unde
     // The card policy buys the dearest cards and gives up its lowest ones.
     const options = marketOffers(s)
       .filter((o) => o.enabled)
-      .sort((a, b) => b.card.price - a.card.price);
+      .sort((a, b) => b.cost - a.cost);
     const out = p.hand
       .filter((c) => !p.reserved.some((r) => r.id === c.id))
       .sort((a, b) => ranks.indexOf(a.rank as Rank) - ranks.indexOf(b.rank as Rank))[0];

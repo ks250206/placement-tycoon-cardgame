@@ -56,7 +56,7 @@ export interface Player {
   level: number;
   skills: Skill[];
   equipped: Skill[];
-  reserved: MarketCard[];
+  reserved: Card[];
   hand: Card[];
   passed: boolean;
   uses: number[];

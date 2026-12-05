@@ -105,22 +105,22 @@ export function strategyOffers(s: TableState) {
   const bank = 4 + Number(s.shared[2]) + (!p.uses[2] ? Math.min(2, level(p, 2)) : 0);
   add("bank", "銀行", 0, { capacity: 2, income: bank, category: 2 });
   add("invest", "投資", [8, 12, 16][p.investments] ?? 16, { capacity: 2 }, p.investments < 3);
-  add("worker", "増員", p.totalWorkers === 5 ? 12 : 20, {}, p.totalWorkers < 7 && !p.upgrade);
+  add("worker", "増員", p.totalWorkers === 5 ? 6 : 10, {}, p.totalWorkers < 7 && !p.upgrade);
   [7, 15, 24].forEach((cost, i) =>
     add("vp" + i, "一般VP・" + ["小", "中", "大"][i], cost, { points: i + 1 }),
   );
   for (const [rule, cost] of [
-    ["run", 4],
-    ["lock", 3],
-    ["revolution", 6],
+    ["run", 2],
+    ["lock", 1],
+    ["revolution", 3],
   ] as const)
     add(rule, rules[rule], discount(s, p, 1, cost), { category: 1, rule });
   for (const [skill, cost] of [
-    ["5", 6],
-    ["7", 8],
+    ["5", 3],
+    ["7", 5],
     ["8", 10],
-    ["9", 6],
-    ["J", 8],
+    ["9", 3],
+    ["J", 3],
   ] as const)
     add(
       "skill" + skill,

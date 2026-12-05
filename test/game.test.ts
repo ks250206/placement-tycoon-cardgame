@@ -66,14 +66,15 @@ await test("投資と増員は次回から適用、精算の再実行を防止",
   s.active = 0;
   s = place(s, "worker");
   const p = s.players[0];
-  assert.equal(p.gold, 80);
+  // 100G less 8G for the first investment and 6G for the sixth worker.
+  assert.equal(p.gold, 86);
   assert.equal(p.workers, 3);
   assert.equal(p.totalWorkers, 5);
   s.phase = "settlement";
   s.receipts = [1, 0, 2, 3].map((id) => ({ id, base: 0, bonus: 0 }));
   s = transition(s, { type: "continue" });
   assert.equal(s.active, 1);
-  assert.equal(s.players[0].gold, 82);
+  assert.equal(s.players[0].gold, 88);
   assert.equal(s.players[0].workers, 6);
   assert.equal(transition(s, { type: "continue" }), s);
 });

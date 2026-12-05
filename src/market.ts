@@ -16,7 +16,7 @@ export const handSize = 13;
 export const jokers = ["I", "II"].map((n): Card => ({ id: "joker" + n, rank: "JK", suit: "★" }));
 // Jokers left in the deck are sold too, at a fixed price. The winner of the last match may
 // not buy one, so a win does not hand the next round's strongest card to the same player.
-export const jokerPrice = 4;
+export const jokerPrice = 3;
 export const wares: Card[] = [...cards, ...jokers];
 
 function shuffle(deck: Card[], random: () => number) {

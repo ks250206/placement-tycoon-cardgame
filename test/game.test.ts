@@ -11,7 +11,7 @@ import {
   advanceCPU,
 } from "../src/game.ts";
 import { marketOffers, strategyOffers, score, slots } from "../src/economy.ts";
-import { cards } from "../src/market.ts";
+import { cards, ranks } from "../src/market.ts";
 import {
   clearedTrick,
   controls,
@@ -553,4 +553,74 @@ await test("毎ラウンド0〜2個の共有ルールが無料で有効になり
     return drawn.join();
   });
   assert.ok(rounds.some((r) => r !== before.join()));
+});
+
+const playIds = (s: GameState) =>
+  actions(s).flatMap((a) => (a.type === "play" && !a.skill ? [a.ids.join(" ")] : []));
+await test("ジョーカーはペア・3枚・4枚の代わりになり、2枚そろうと最強のペアになる", () => {
+  // ♣Q ♦Q and a joker play as three Qs, answered only by a higher three.
+  let s = ruled(
+    [["♣Q", "♦Q", "jokerI", "♠5"], ["♠K", "♥K", "♦K", "♣3"], ["♠J", "♥J", "♦J", "♣4"], ["♥6"]],
+    [],
+  );
+  assert.ok(playIds(s).includes("♣Q ♦Q jokerI"));
+  assert.ok(playIds(s).includes("♣Q jokerI"));
+  s = play(s, ["♣Q", "♦Q", "jokerI"]);
+  assert.equal(matchOf(s).top!.rank, ranks.indexOf("Q"));
+  assert.ok(playIds(s).includes("♠K ♥K ♦K"));
+  s = transition(s, { type: "pass" });
+  assert.ok(!playIds(s).includes("♠J ♥J ♦J"));
+  // Both jokers make a pair that beats any pair and that nothing answers, not even ♠3.
+  s = ruled([["♠2", "♥2", "♠K"], ["jokerI", "jokerII", "♠Q"], ["♠3", "♥3"], ["♥6"]], []);
+  s = play(s, ["♠2", "♥2"]);
+  assert.ok(playIds(s).includes("jokerI jokerII"));
+  s = play(s, ["jokerI", "jokerII"]);
+  assert.deepEqual(playIds(s), []);
+  // Four cards with a joker start a revolution, and an 8 with a joker cuts.
+  s = ruled(
+    [["♠Q", "♥Q", "♦Q", "jokerI", "♠8", "jokerII"], ["♣3"], ["♣4"], ["♣5"]],
+    ["revolution"],
+  );
+  assert.ok(
+    actions(s).some((a) => a.type === "play" && a.skill === "8" && a.ids.join() === "♠8,jokerI"),
+  );
+  s = play(s, ["♠Q", "♥Q", "♦Q", "jokerI"]);
+  assert.equal(matchOf(s).revolution, true);
+});
+
+await test("ジョーカーは階段の抜けを埋め、端を伸ばす。ジョーカーで始まる階段にも普通に返せる", () => {
+  let s = ruled([["♠4", "♠6", "jokerI", "♣K"], ["♥5", "♥6", "♥7", "♣3"], ["♣9"], ["♥9"]], ["run"]);
+  assert.ok(playIds(s).includes("♠4 jokerI ♠6"));
+  s = ruled([["♠4", "♠5", "jokerI", "♣K"], ["♥5", "♥6", "♥7", "♣3"], ["♣9"], ["♥9"]], ["run"]);
+  assert.ok(playIds(s).includes("jokerI ♠4 ♠5"));
+  assert.ok(playIds(s).includes("♠4 ♠5 jokerI"));
+  // A run needs two natural cards, so one card and a joker make no run.
+  assert.ok(!playIds(s).some((ids) => ids.split(" ").length >= 3 && ids.includes("♣K")));
+  s = play(s, ["jokerI", "♠4", "♠5"]);
+  assert.equal(matchOf(s).top!.rank, ranks.indexOf("3"));
+  assert.ok(playIds(s).includes("♥5 ♥6 ♥7"));
+  s = play(s, ["♥5", "♥6", "♥7"]);
+  // Answering a run that starts with a joker does not clear the table.
+  assert.notEqual(matchOf(s).top, null);
+});
+
+await test("縛りではジョーカーが足りないスートの代わりになり、ジョーカーを含む組では縛りが始まらない", () => {
+  let s = ruled(
+    [
+      ["♠5", "♥5", "♣A"],
+      ["♠9", "♥9", "♣2"],
+      ["♠J", "jokerI", "♦J"],
+      ["♥6", "jokerII", "♠6"],
+    ],
+    ["lock"],
+  );
+  s = play(s, ["♠5", "♥5"]);
+  s = play(s, ["♠9", "♥9"]);
+  assert.equal(matchOf(s).lock, "♠♥");
+  assert.ok(playIds(s).includes("♠J jokerI"));
+  assert.ok(!playIds(s).includes("♦J jokerI"));
+  s = ruled([["♠5", "♥5", "♣A"], ["♠9", "jokerI", "♣2"], ["♣J"], ["♥6"]], ["lock"]);
+  s = play(s, ["♠5", "♥5"]);
+  s = play(s, ["♠9", "jokerI"]);
+  assert.equal(matchOf(s).lock, null);
 });

@@ -25,6 +25,8 @@ test("タイトルから開始し、札を確保しても上下の表示とタ�
   await expect(main).not.toHaveAttribute("data-phase", /.+/);
   await page.getByRole("button", { name: "ゲーム開始" }).tap();
   await expect(main).toHaveAttribute("data-phase", "market");
+  // Each round opens with its contest card and shared rules; the draft starts once it closes.
+  await page.getByRole("button", { name: "カードドラフトへ" }).tap();
 
   const menu = page.getByRole("button", { name: "卓メニュー", exact: true });
   const done = page.getByRole("button", { name: "確保を終える" });

@@ -190,6 +190,16 @@ export default function BoardTable({
     setIndex(0);
     onPause(Boolean(value));
   }
+  // Each round opens with its contest card and drawn shared rules, before the card draft. The
+  // CPUs wait while the announcement is up.
+  const announced = useRef(0);
+  useEffect(() => {
+    if (!game) announced.current = 0;
+    else if (game.phase === "market" && announced.current !== game.round) {
+      announced.current = game.round;
+      open("round");
+    }
+  });
   const shortcuts = useRef<(e: KeyboardEvent) => void>(() => {});
   // Whether focus last moved by pointer. A clicked button holds focus without being chosen.
   const pointed = useRef(false);
@@ -198,6 +208,11 @@ export default function BoardTable({
   shortcuts.current = (e: KeyboardEvent) => {
     if (e.key === "Tab") pointed.current = false;
     if (e.altKey || e.ctrlKey || e.metaKey || status !== "ready") return;
+    if (page === "round" && e.key === "Enter") {
+      e.preventDefault();
+      open(null);
+      return;
+    }
     if (e.key === "Escape") {
       if (page) open(null);
       else if (choice) activate({ ui: "cancelSkill" });

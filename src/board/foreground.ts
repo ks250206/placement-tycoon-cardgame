@@ -488,14 +488,28 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
         h,
       );
       hits.length = 0;
-      const mw = Math.min(w - 14, 650),
-        mh = Math.min(h - 14, ui.page === "menu" ? (m.short ? 252 : 322) : 428);
+      const round = ui.page === "round";
+      const mw = Math.min(w - 14, round ? 620 : 650),
+        mh = Math.min(
+          h - 14,
+          round
+            ? (m.short ? 0.72 : 1) *
+                (344 +
+                  Math.max(1, s.drawn.length) * 76 +
+                  (s.contest.faction === undefined ? 0 : 22))
+            : ui.page === "menu"
+              ? m.short
+                ? 252
+                : 322
+              : 428,
+        );
       const rect = { x: (w - mw) / 2, y: (h - mh) / 2, w: mw, h: mh };
       stamp(popup, "menu", rect.x, rect.y, 400, mw, mh, (c) => {
         reading = modal(c, m, s, ui, hits, rect);
       });
     }
-    const key = s.round + "/" + s.phase;
+    // The phase banner waits for the round's announcement to close.
+    const key = ui.page === "round" ? bannerKey : s.round + "/" + s.phase;
     if (key !== bannerKey) {
       bannerTime = performance.now();
       bannerKey = key;

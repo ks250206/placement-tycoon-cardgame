@@ -33,6 +33,16 @@ export const rules: Record<Rule, string> = {
   sandstorm: "砂嵐",
   stop: "4止め",
 };
+// One line on what each shared rule does, for the round's announcement.
+export const ruleNotes: Record<Rule, string> = {
+  run: "同じスートの連番3枚以上を出せる",
+  lock: "同じスートの組が2回続くと、場が流れるまでそのスートに固定",
+  revolution: "同じ数字の4枚出しで強弱が逆転",
+  skip: "5を出すと、出した枚数だけ次の人を飛ばす",
+  reverse: "9を出すと、回る向きが逆になる",
+  sandstorm: "3の3枚出しは何の上にでも出せて、場を流す",
+  stop: "8切りの直後に同じ枚数の4で止め、親を奪う",
+};
 export const supportIncome = 2;
 export const score = (s: TableState, id: number) =>
   s.players[id].vp + 2 * s.allies.filter((a) => a === id).length;

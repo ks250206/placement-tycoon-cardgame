@@ -1,6 +1,6 @@
 import type { PlayerView } from "../model.ts";
 import type { BoardModel, Command, Page, Rect, ScreenHit } from "./types.ts";
-import { factions, rules, score, skills } from "../economy.ts";
+import { factions, ruleNotes, rules, score, skills } from "../economy.ts";
 import { contestLine, phases, ruleLine, turnName, hasTurn, seatInfo } from "./presentation.ts";
 import { box, context2D, text } from "./print.ts";
 
@@ -494,7 +494,7 @@ const help = [
   "4人で15ラウンド遊び、最終VPが最も高い人が優勝します。同点は共同優勝です。",
   "9枚が配られた後、ドラフトで山に残る札を確保できます。左の3から右の2へ強くなります。1枚ごとにワーカー1人と表示額のGを使い、手札の1枚を山へ戻します。",
   "13枚まで補充した後、残った駒を銀行、投資、技能、派閥、得点に配置します。派閥支援は影響力と2 Gを得ます。同盟の保持は2 VPです。",
-  "毎ラウンド、共有ルールが0〜2個抽選で無料になります（売り場の★の行に表示）。ほかのルールは戦略配置で追加購入でき、買った人が試合の親になります。",
+  "毎ラウンド、共有ルールが0〜2個抽選で無料になります（ラウンドの初めに大きく表示し、売り場の★の行にも表示）。ほかのルールは戦略配置で追加購入でき、買った人が試合の親になります。",
   "大富豪では同じ枚数・種類でより強い札を重ねます。Jを出すと場が流れるまで強弱が逆転します。パスすると場が流れるまで待機します。",
   "光る手札は効果を使える組み合わせに含まれます。個人技能は対応する数字の組だけで発動します。7渡し・10捨ては手放す札を、Qボンバーは全員に捨てさせるランクを手札から選びます。",
   "装備中の技能は上の4席に表示されます。席を押すと、所有技能や確保札も確認できます。",
@@ -573,6 +573,113 @@ function wrap(value: string, width: number, size: number) {
   if (buf) result.push(buf);
   return result;
 }
+// The announcement that opens each round: what its match pays and which shared rules the
+// draw turned on, in large type, before the card draft starts.
+function roundCard(
+  c: CanvasRenderingContext2D,
+  m: HudLayout,
+  s: PlayerView,
+  hits: ScreenHit[],
+  rect: Rect,
+) {
+  const { w, h, x, y } = rect,
+    k = m.short ? 0.72 : 1,
+    mid = w / 2;
+  box(c, 1, 1, w - 2, h - 2, 12, gradient(c, 0, 0, w, h, "#24443f", "#152623"), "#e0bd72", 3);
+  box(c, 8, 8, w - 16, h - 16, 8, null, "#7d8768", 1);
+  line(
+    c,
+    "ROUND " + String(s.round).padStart(2, "0") + " / " + s.rounds,
+    mid,
+    34 * k,
+    15 * k,
+    muted,
+    "center",
+    serif,
+    600,
+  );
+  line(c, "今回のルール", mid, 72 * k, 38 * k, light, "center", serif, 700);
+  // The contest card.
+  const { name, prizes, faction } = s.contest;
+  const cy = 112 * k,
+    ch = (faction === undefined ? 70 : 92) * k;
+  box(c, 24, cy, w - 48, ch, 8, "rgba(10,24,22,.55)", "#a98a52", 1);
+  line(
+    c,
+    "試合カード「" + name + "」",
+    mid,
+    cy + 22 * k,
+    20 * k,
+    gold,
+    "center",
+    sans,
+    700,
+    w - 70,
+  );
+  line(
+    c,
+    prizes.map((g, i) => i + 1 + "位 " + g + "G").join("　"),
+    mid,
+    cy + 49 * k,
+    18 * k,
+    light,
+    "center",
+    sans,
+    600,
+    w - 70,
+  );
+  if (faction !== undefined)
+    line(
+      c,
+      "1位は" + factions[faction] + "の影響力 +1",
+      mid,
+      cy + 73 * k,
+      16 * k,
+      muted,
+      "center",
+      sans,
+      600,
+    );
+  // The shared rules the draw turned on, free this round.
+  let ry = cy + ch + 34 * k;
+  line(c, "抽選された共有ルール（無料・全員に有効）", mid, ry, 16 * k, muted, "center", sans, 600);
+  ry += 34 * k;
+  if (!s.drawn.length) {
+    line(c, "なし", mid, ry + 8 * k, 34 * k, light, "center", serif, 700);
+    line(c, "基本ルールで対戦します", mid, ry + 44 * k, 16 * k, muted, "center", sans, 500);
+    ry += 72 * k;
+  } else
+    for (const rule of s.drawn) {
+      line(c, rules[rule], mid, ry + 8 * k, 34 * k, gold, "center", serif, 700);
+      line(c, ruleNotes[rule], mid, ry + 42 * k, 16 * k, light, "center", sans, 500, w - 60);
+      ry += 76 * k;
+    }
+  line(
+    c,
+    "ほかのルールは戦略配置で買い足せます。買った人が試合の親になります。",
+    mid,
+    h - 84 * k,
+    14 * k,
+    muted,
+    "center",
+    sans,
+    500,
+    w - 40,
+  );
+  const bw = Math.min(260, w - 60),
+    bh = 44 * k;
+  button(c, mid - bw / 2, h - bh - 16 * k, bw, bh, "カードドラフトへ", true, 17 * k);
+  hits.push(
+    region(x + mid - bw / 2, y + h - bh - 16 * k, bw, bh, "カードドラフトへ", { ui: "close" }),
+  );
+  return [
+    "第" + s.round + "ラウンド 今回のルール",
+    "試合カード「" + name + "」" + prizes.map((g, i) => i + 1 + "位" + g + "G").join("、"),
+    s.drawn.length
+      ? "抽選された共有ルール " + s.drawn.map((r) => rules[r] + "：" + ruleNotes[r]).join("、")
+      : "抽選された共有ルールはなし",
+  ].join("　");
+}
 export function modal(
   c: CanvasRenderingContext2D,
   m: HudLayout,
@@ -581,6 +688,7 @@ export function modal(
   hits: ScreenHit[],
   rect: Rect,
 ) {
+  if (ui.page === "round") return roundCard(c, m, s, hits, rect);
   const { w, h, x, y } = rect,
     pad = m.short ? 14 : 20,
     font = m.short ? 13 : 15;

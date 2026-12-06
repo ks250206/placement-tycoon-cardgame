@@ -123,7 +123,9 @@ export function effectHints(s: PlayerView, options: LegalAction[], selection: st
     let names: string[];
     if (a.skill) names = [skills[a.skill]];
     else {
-      const kind = cards.every((c) => c.rank === cards[0].rank) ? "set" : "run";
+      // Jokers take any rank, so a set is one whose natural cards share a rank.
+      const natural = cards.filter((c) => c.rank !== "JK");
+      const kind = natural.every((c) => c.rank === natural[0].rank) ? "set" : "run";
       names = tableEffects(s.match, s.rules, cards, kind).map((id) => effectNames[id]);
     }
     for (const id of a.ids) {

@@ -485,6 +485,8 @@ export function createFx(reducedMotion: () => boolean) {
       duration,
       still: reduced,
       update(t, now) {
+        // A newer callout replaces this one and frees it before this tween ends.
+        if (group.destroyed) return;
         const ms = t * duration;
         const enter = reduced ? 1 : clamp01(ms / 240),
           exit = reduced ? 0 : clamp01((ms - (duration - 320)) / 320);
@@ -500,7 +502,9 @@ export function createFx(reducedMotion: () => boolean) {
           s.alpha = 0.7 * (1 - exit);
         });
       },
-      done: () => group.destroy({ children: true }),
+      done: () => {
+        if (!group.destroyed) group.destroy({ children: true });
+      },
     });
   }
   function flashScreen(color = 0xffffff, alpha = 0.55, duration = 420) {
@@ -807,9 +811,16 @@ export function createFx(reducedMotion: () => boolean) {
     const kept = current.filter((tw) => {
       if (now < tw.start) return true;
       const t = clamp01((now - tw.start) / tw.duration);
-      tw.update(t, now);
-      if (t >= 1) {
-        tw.done?.();
+      // One failing tween is dropped on its own. Left to throw, it would end this frame with
+      // every other tween lost, freezing whatever they were animating on screen.
+      try {
+        tw.update(t, now);
+        if (t >= 1) {
+          tw.done?.();
+          return false;
+        }
+      } catch (e) {
+        console.error("演出を中断しました", e);
         return false;
       }
       moving ||= !tw.still;

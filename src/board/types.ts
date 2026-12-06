@@ -10,7 +10,8 @@ import type {
   TableEffect,
 } from "../model.ts";
 
-export type Page = "menu" | "help" | "log" | "factions" | `seat${number}`;
+// "round" announces a new round's contest and shared rules before its card draft.
+export type Page = "menu" | "help" | "log" | "factions" | "round" | `seat${number}`;
 export type TitlePage = "title" | "help";
 export type Command =
   | Action

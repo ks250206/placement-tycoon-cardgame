@@ -14,7 +14,7 @@ import {
 } from "pixi3d/pixi7";
 import { surface, cardFace, back, box } from "./print.ts";
 import { titleLayout, titleFace, titleCards } from "./title.ts";
-import { header, footer, modal, phaseBanner, hudLayout } from "./hud.ts";
+import { header, footer, modal, phaseBanner, hudLayout, roundBanner } from "./hud.ts";
 import { sortedHand } from "./presentation.ts";
 import { play as sfx } from "./sound.ts";
 
@@ -467,7 +467,33 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
     stamp(fixed, "header", 0, 0, 205, w, m.headerH, (c) => header(c, m, s, hits));
     makeHands(hits);
     stamp(fixed, "footer", 0, h - m.footH, 207, w, m.footH, (c) => footer(c, m, s, ui, hits));
-    if (ui.page) {
+    if (ui.page === "round") {
+      // The round's banner spans the screen over a lighter veil; a tap anywhere closes it.
+      plane(
+        popup,
+        ink(
+          "veil-light",
+          () =>
+            surface(2, 2, (c) => {
+              c.fillStyle = "rgba(7,18,18,.42)";
+              c.fillRect(0, 0, 2, 2);
+            }),
+          undefined,
+          true,
+        ),
+        0,
+        0,
+        320,
+        w,
+        h,
+      );
+      hits.length = 0;
+      const bh = Math.min(h * 0.4, m.short ? 170 : 260, w * 0.6);
+      stamp(popup, "round", 0, (h - bh) / 2, 400, w, bh, (c) => {
+        reading = roundBanner(c, w, bh, s);
+      });
+      hits.push({ x: 0, y: 0, w, h, label: "カードドラフトへ", command: { ui: "close" } });
+    } else if (ui.page) {
       // A screen-sized mesh occludes the game and captures input while the folio is open.
       plane(
         popup,
@@ -495,7 +521,8 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
         reading = modal(c, m, s, ui, hits, rect);
       });
     }
-    const key = s.round + "/" + s.phase;
+    // The phase banner waits for the round's announcement to close.
+    const key = ui.page === "round" ? bannerKey : s.round + "/" + s.phase;
     if (key !== bannerKey) {
       bannerTime = performance.now();
       bannerKey = key;

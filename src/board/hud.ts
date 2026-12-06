@@ -495,7 +495,7 @@ const help = [
   "4人で15ラウンド遊び、最終VPが最も高い人が優勝します。同点は共同優勝です。",
   "9枚が配られた後、ドラフトで山に残る札を確保できます。左の3から右の2へ強くなります。1枚ごとにワーカー1人と表示額のGを使い、手札の1枚を山へ戻します。",
   "13枚まで補充した後、残った駒を銀行、投資、技能、派閥、得点に配置します。派閥支援は影響力と2 Gを得ます。同盟の保持は2 VPです。",
-  "毎ラウンド、共有ルールが0〜2個抽選で無料になります（売り場の★の行に表示）。ほかのルールは戦略配置で追加購入でき、買った人が試合の親になります。",
+  "毎ラウンド、共有ルールが0〜2個抽選で無料になります（ラウンドの初めに大きく表示し、売り場の★の行にも表示）。ほかのルールは戦略配置で追加購入でき、買った人が試合の親になります。",
   "大富豪では同じ枚数・種類でより強い札を重ねます。Jを出すと場が流れるまで強弱が逆転します。ジョーカーはどの札の代わりにもなり、ペアや階段にも使えます。パスすると場が流れるまで待機します。",
   "光る手札は効果を使える組み合わせに含まれます。個人技能は対応する数字の組だけで発動します。7渡し・10捨ては手放す札を、Qボンバーは全員に捨てさせるランクを手札から選びます。",
   "装備中の技能は上の4席に表示されます。席を押すと、所有技能や確保札も確認できます。",
@@ -573,6 +573,75 @@ function wrap(value: string, width: number, size: number) {
   }
   if (buf) result.push(buf);
   return result;
+}
+// The banner that opens each round, before its card draft: the shared rules the draw turned
+// on, large, between the round number and what the round's match pays.
+export function roundBanner(c: CanvasRenderingContext2D, w: number, h: number, s: PlayerView) {
+  const mid = w / 2;
+  const band = c.createLinearGradient(0, 0, 0, h);
+  band.addColorStop(0, "rgba(16,38,40,.96)");
+  band.addColorStop(0.5, "rgba(30,62,56,.97)");
+  band.addColorStop(1, "rgba(16,38,40,.96)");
+  c.fillStyle = band;
+  c.fillRect(0, 6, w, h - 12);
+  // A warm glow behind the rule names.
+  const glow = c.createRadialGradient(mid, h * 0.52, 0, mid, h * 0.52, Math.max(w * 0.42, h));
+  glow.addColorStop(0, "rgba(255,214,120,.28)");
+  glow.addColorStop(1, "rgba(255,214,120,0)");
+  c.fillStyle = glow;
+  c.fillRect(0, 6, w, h - 12);
+  for (const [y, size] of [
+    [6, 3],
+    [h - 9, 3],
+    [13, 1],
+    [h - 14, 1],
+  ] as const) {
+    c.fillStyle = size > 1 ? "#e3c27a" : "rgba(227,194,122,.55)";
+    c.fillRect(0, y, w, size);
+  }
+  const names = s.drawn.map((r) => rules[r]);
+  line(
+    c,
+    "ROUND " + String(s.round).padStart(2, "0") + " / " + s.rounds + "　·　今回のルール",
+    mid,
+    h * 0.2,
+    h * 0.085,
+    gold,
+    "center",
+    serif,
+    600,
+    w * 0.9,
+  );
+  const text = names.length ? names.join(" ・ ") : "基本ルール";
+  // The names fill most of the width at most, so two rules still fit on a phone.
+  const size = Math.min(h * 0.3, (w * 0.8) / Math.max(4, text.length * 0.9));
+  c.save();
+  c.font = "900 " + size + "px " + serif;
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  c.lineJoin = "round";
+  c.lineWidth = size * 0.12;
+  c.strokeStyle = "#2a1604";
+  c.shadowColor = "rgba(0,0,0,.5)";
+  c.shadowBlur = size * 0.3;
+  c.strokeText(text, mid, h * 0.5, w * 0.92);
+  c.shadowBlur = 0;
+  const fill = c.createLinearGradient(0, h * 0.5 - size / 2, 0, h * 0.5 + size / 2);
+  fill.addColorStop(0, names.length ? "#fff3c6" : "#f4f0e2");
+  fill.addColorStop(0.55, names.length ? "#efc566" : "#d9d3c0");
+  fill.addColorStop(1, names.length ? "#c08a35" : "#a9a390");
+  c.fillStyle = fill;
+  c.fillText(text, mid, h * 0.5, w * 0.92);
+  c.restore();
+  line(c, contestLine(s, w < 600), mid, h * 0.8, h * 0.075, light, "center", sans, 700, w * 0.9);
+  return (
+    "第" +
+    s.round +
+    "ラウンド 今回のルール　" +
+    (names.length ? names.join("・") : "基本ルール") +
+    "　" +
+    contestLine(s)
+  );
 }
 export function modal(
   c: CanvasRenderingContext2D,

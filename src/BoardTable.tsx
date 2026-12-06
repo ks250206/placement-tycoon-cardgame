@@ -190,8 +190,20 @@ export default function BoardTable({
     setIndex(0);
     onPause(Boolean(value));
   }
-  // Each round opens with its contest card and drawn shared rules, before the card draft. The
-  // CPUs wait while the announcement is up.
+  // The round's banner closes itself after a few seconds, or at a tap or Enter.
+  useEffect(() => {
+    if (page !== "round") return;
+    const timer = setTimeout(
+      () => {
+        setPage(null);
+        onPause(false);
+      },
+      fast ? 1800 : 3200,
+    );
+    return () => clearTimeout(timer);
+  }, [page, fast, onPause]);
+  // Each round opens with a banner of its shared rules and contest, before the card draft. The
+  // CPUs wait while the banner is up.
   const announced = useRef(0);
   useEffect(() => {
     if (!game) announced.current = 0;

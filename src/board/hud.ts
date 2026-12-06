@@ -1,6 +1,6 @@
 import type { PlayerView } from "../model.ts";
 import type { BoardModel, Command, Page, Rect, ScreenHit } from "./types.ts";
-import { factions, ruleNotes, rules, score, skills } from "../economy.ts";
+import { factions, rules, score, skills } from "../economy.ts";
 import { contestLine, phases, ruleLine, turnName, hasTurn, seatInfo } from "./presentation.ts";
 import { box, context2D, text } from "./print.ts";
 
@@ -573,112 +573,74 @@ function wrap(value: string, width: number, size: number) {
   if (buf) result.push(buf);
   return result;
 }
-// The announcement that opens each round: what its match pays and which shared rules the
-// draw turned on, in large type, before the card draft starts.
-function roundCard(
-  c: CanvasRenderingContext2D,
-  m: HudLayout,
-  s: PlayerView,
-  hits: ScreenHit[],
-  rect: Rect,
-) {
-  const { w, h, x, y } = rect,
-    k = m.short ? 0.72 : 1,
-    mid = w / 2;
-  box(c, 1, 1, w - 2, h - 2, 12, gradient(c, 0, 0, w, h, "#24443f", "#152623"), "#e0bd72", 3);
-  box(c, 8, 8, w - 16, h - 16, 8, null, "#7d8768", 1);
+// The banner that opens each round, before its card draft: the shared rules the draw turned
+// on, large, between the round number and what the round's match pays.
+export function roundBanner(c: CanvasRenderingContext2D, w: number, h: number, s: PlayerView) {
+  const mid = w / 2;
+  const band = c.createLinearGradient(0, 0, 0, h);
+  band.addColorStop(0, "rgba(16,38,40,.96)");
+  band.addColorStop(0.5, "rgba(30,62,56,.97)");
+  band.addColorStop(1, "rgba(16,38,40,.96)");
+  c.fillStyle = band;
+  c.fillRect(0, 6, w, h - 12);
+  // A warm glow behind the rule names.
+  const glow = c.createRadialGradient(mid, h * 0.52, 0, mid, h * 0.52, Math.max(w * 0.42, h));
+  glow.addColorStop(0, "rgba(255,214,120,.28)");
+  glow.addColorStop(1, "rgba(255,214,120,0)");
+  c.fillStyle = glow;
+  c.fillRect(0, 6, w, h - 12);
+  for (const [y, size] of [
+    [6, 3],
+    [h - 9, 3],
+    [13, 1],
+    [h - 14, 1],
+  ] as const) {
+    c.fillStyle = size > 1 ? "#e3c27a" : "rgba(227,194,122,.55)";
+    c.fillRect(0, y, w, size);
+  }
+  const names = s.drawn.map((r) => rules[r]);
   line(
     c,
-    "ROUND " + String(s.round).padStart(2, "0") + " / " + s.rounds,
+    "ROUND " + String(s.round).padStart(2, "0") + " / " + s.rounds + "　·　今回のルール",
     mid,
-    34 * k,
-    15 * k,
-    muted,
+    h * 0.2,
+    h * 0.085,
+    gold,
     "center",
     serif,
     600,
+    w * 0.9,
   );
-  line(c, "今回のルール", mid, 72 * k, 38 * k, light, "center", serif, 700);
-  // The contest card.
-  const { name, prizes, faction } = s.contest;
-  const cy = 112 * k,
-    ch = (faction === undefined ? 70 : 92) * k;
-  box(c, 24, cy, w - 48, ch, 8, "rgba(10,24,22,.55)", "#a98a52", 1);
-  line(
-    c,
-    "試合カード「" + name + "」",
-    mid,
-    cy + 22 * k,
-    20 * k,
-    gold,
-    "center",
-    sans,
-    700,
-    w - 70,
+  const text = names.length ? names.join(" ・ ") : "基本ルール";
+  // The names fill most of the width at most, so two rules still fit on a phone.
+  const size = Math.min(h * 0.3, (w * 0.8) / Math.max(4, text.length * 0.9));
+  c.save();
+  c.font = "900 " + size + "px " + serif;
+  c.textAlign = "center";
+  c.textBaseline = "middle";
+  c.lineJoin = "round";
+  c.lineWidth = size * 0.12;
+  c.strokeStyle = "#2a1604";
+  c.shadowColor = "rgba(0,0,0,.5)";
+  c.shadowBlur = size * 0.3;
+  c.strokeText(text, mid, h * 0.5, w * 0.92);
+  c.shadowBlur = 0;
+  const fill = c.createLinearGradient(0, h * 0.5 - size / 2, 0, h * 0.5 + size / 2);
+  fill.addColorStop(0, names.length ? "#fff3c6" : "#f4f0e2");
+  fill.addColorStop(0.55, names.length ? "#efc566" : "#d9d3c0");
+  fill.addColorStop(1, names.length ? "#c08a35" : "#a9a390");
+  c.fillStyle = fill;
+  c.fillText(text, mid, h * 0.5, w * 0.92);
+  c.restore();
+  line(c, contestLine(s, w < 600), mid, h * 0.8, h * 0.075, light, "center", sans, 700, w * 0.9);
+  return (
+    "第" +
+    s.round +
+    "ラウンド 今回のルール　" +
+    (names.length ? names.join("・") : "基本ルール") +
+    "　" +
+    contestLine(s)
   );
-  line(
-    c,
-    prizes.map((g, i) => i + 1 + "位 " + g + "G").join("　"),
-    mid,
-    cy + 49 * k,
-    18 * k,
-    light,
-    "center",
-    sans,
-    600,
-    w - 70,
-  );
-  if (faction !== undefined)
-    line(
-      c,
-      "1位は" + factions[faction] + "の影響力 +1",
-      mid,
-      cy + 73 * k,
-      16 * k,
-      muted,
-      "center",
-      sans,
-      600,
-    );
-  // The shared rules the draw turned on, free this round.
-  let ry = cy + ch + 34 * k;
-  line(c, "抽選された共有ルール（無料・全員に有効）", mid, ry, 16 * k, muted, "center", sans, 600);
-  ry += 34 * k;
-  if (!s.drawn.length) {
-    line(c, "なし", mid, ry + 8 * k, 34 * k, light, "center", serif, 700);
-    line(c, "基本ルールで対戦します", mid, ry + 44 * k, 16 * k, muted, "center", sans, 500);
-    ry += 72 * k;
-  } else
-    for (const rule of s.drawn) {
-      line(c, rules[rule], mid, ry + 8 * k, 34 * k, gold, "center", serif, 700);
-      line(c, ruleNotes[rule], mid, ry + 42 * k, 16 * k, light, "center", sans, 500, w - 60);
-      ry += 76 * k;
-    }
-  line(
-    c,
-    "ほかのルールは戦略配置で買い足せます。買った人が試合の親になります。",
-    mid,
-    h - 84 * k,
-    14 * k,
-    muted,
-    "center",
-    sans,
-    500,
-    w - 40,
-  );
-  const bw = Math.min(260, w - 60),
-    bh = 44 * k;
-  button(c, mid - bw / 2, h - bh - 16 * k, bw, bh, "カードドラフトへ", true, 17 * k);
-  hits.push(
-    region(x + mid - bw / 2, y + h - bh - 16 * k, bw, bh, "カードドラフトへ", { ui: "close" }),
-  );
-  return [
-    "第" + s.round + "ラウンド 今回のルール",
-    "試合カード「" + name + "」" + prizes.map((g, i) => i + 1 + "位" + g + "G").join("、"),
-    s.drawn.length
-      ? "抽選された共有ルール " + s.drawn.map((r) => rules[r] + "：" + ruleNotes[r]).join("、")
-      : "抽選された共有ルールはなし",
-  ].join("　");
 }
 export function modal(
   c: CanvasRenderingContext2D,
@@ -688,7 +650,6 @@ export function modal(
   hits: ScreenHit[],
   rect: Rect,
 ) {
-  if (ui.page === "round") return roundCard(c, m, s, hits, rect);
   const { w, h, x, y } = rect,
     pad = m.short ? 14 : 20,
     font = m.short ? 13 : 15;

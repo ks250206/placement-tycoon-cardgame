@@ -106,30 +106,34 @@ function partition(hand: Card[], t: Pick<Table, "reversed" | "run">): Group[] {
   return groups;
 }
 
-// Whether any unseen cards could answer this group once it is on the table.
+// Whether any unseen cards could answer this group once it is on the table. Unseen jokers
+// can complete a set or fill a run, and together they beat any pair.
 function answerable(g: Group, t: Table) {
-  const first = g.cards[0],
+  const first = g.cards.find((c) => c.rank !== "JK") ?? g.cards[0],
     n = g.cards.length;
   const unseenOf = (rank: string) => t.unseen.filter((c) => c.rank === rank).length;
+  const wilds = unseenOf("JK");
   if (t.storm && g.kind === "set" && n === 3 && first.rank === "3") return false;
   // Three unseen 3s may be a sandstorm, which goes on anything.
-  if (t.storm && unseenOf("3") >= 3) return true;
-  if (first.rank === "JK") return t.unseen.some((c) => c.id === "♠3");
+  if (t.storm && unseenOf("3") + wilds >= 3 && unseenOf("3") >= 2) return true;
+  if (first.rank === "JK") return n === 1 && t.unseen.some((c) => c.id === "♠3");
   if (g.kind === "set") {
-    if (t.eight && first.rank === "8") return t.stop && unseenOf("4") >= n;
-    if (n === 1 && t.unseen.some((c) => c.rank === "JK")) return true;
+    if (t.eight && first.rank === "8")
+      return t.stop && unseenOf("4") > 0 && unseenOf("4") + wilds >= n;
+    if (wilds >= n) return true;
     for (const group of Map.groupBy(
       t.unseen.filter((c) => c.rank !== "JK"),
       (c) => c.rank,
     ).values())
-      if (group.length >= n && power(group[0], t.reversed) > g.power) return true;
+      if (group.length + wilds >= n && power(group[0], t.reversed) > g.power) return true;
     return false;
   }
   for (const suit of suits) {
     const have = new Set(t.unseen.filter((c) => c.suit === suit && c.rank !== "2").map(key));
     for (let low = 0; low + n <= 12; low++) {
       if (power({ ...first, rank: ranks[low] } as Card, t.reversed) <= g.power) continue;
-      if (Array.from({ length: n }, (_, i) => low + i).every((k) => have.has(k))) return true;
+      const gaps = Array.from({ length: n }, (_, i) => low + i).filter((k) => !have.has(k)).length;
+      if (gaps <= wilds && n - gaps >= 2) return true;
     }
   }
   return false;
@@ -176,19 +180,18 @@ function match(s: TableState, opts: LegalAction[]): Action {
   // Four of a kind turns the order over: +1 when the rest of the hand gains from it, -1 when
   // it suffers, 0 when the play starts no revolution.
   const revolt = (cs: Card[]) => {
-    if (cs.length !== 4 || cs[0].rank === "JK" || !s.rules.includes("revolution")) return 0;
-    if (cs.some((c) => c.rank !== cs[0].rank)) return 0;
+    const natural = cs.filter((c) => c.rank !== "JK");
+    if (cs.length !== 4 || !natural.length || !s.rules.includes("revolution")) return 0;
+    if (natural.some((c) => c.rank !== natural[0].rank)) return 0;
     const rest = restOf(cs.map((c) => c.id)).filter((c) => c.rank !== "JK");
     const now = rest.reduce((sum, c) => sum + power(c, m.revolution), 0);
     const then = rest.reduce((sum, c) => sum + power(c, !m.revolution), 0);
     return then > now ? 1 : -1;
   };
+  // A play answers the table in the table's own form; its power is its weakest natural card.
   const groupOf = (cs: Card[]): Group => ({
     cards: cs,
-    kind:
-      cs.length >= 3 && new Set(cs.map((c) => c.rank)).size === cs.length && cs[0].rank !== "JK"
-        ? "run"
-        : "set",
+    kind: m.top?.kind ?? "set",
     power: Math.min(...cs.map((c) => power(c, m.revolution !== m.back))),
   });
   // Lead: finish if possible, else play out the plan, keeping winners until they are needed.
@@ -230,7 +233,11 @@ function match(s: TableState, opts: LegalAction[]): Action {
   // Follow.
   const scored = plays.map((a) => {
     const rest = restOf(a.ids);
-    const cs = p.hand.filter((c) => a.ids.includes(c.id));
+    // Natural cards first, so the first card names the rank of a set.
+    const cs = p.hand
+      .filter((c) => a.ids.includes(c.id))
+      .sort((x, y) => Number(x.rank === "JK") - Number(y.rank === "JK"));
+    const wild = cs.length > 1 && cs.some((c) => c.rank === "JK");
     const g = groupOf(cs);
     const whole = handGroups.some((h) =>
       sameIds(
@@ -257,7 +264,7 @@ function match(s: TableState, opts: LegalAction[]): Action {
             a.ids,
           ) && control(h),
       );
-    return { a, rest, cs, g, whole, wins, restLoose, isControlGroup, cut };
+    return { a, rest, cs, g, whole, wins, restLoose, isControlGroup, cut, wild };
   });
   const finish = scored.find((x) => x.rest.length === 0);
   if (finish) return withSkill(s, finish.a, opts, t);
@@ -274,8 +281,9 @@ function match(s: TableState, opts: LegalAction[]): Action {
   }
   const cut = scored.find((x) => x.cut);
   if (cut && loosePlans <= 3) return withSkill(s, cut.a, opts, t);
+  // A joker is not spent to make a weak set.
   const split = scored
-    .filter((x) => !x.whole && !x.wins && !x.cut && x.g.power < splitBelow)
+    .filter((x) => !x.whole && !x.wins && !x.cut && !x.wild && x.g.power < splitBelow)
     .sort((a, b) => a.g.power - b.g.power)[0];
   if (split) return withSkill(s, split.a, opts, t);
   return pass;
@@ -301,9 +309,13 @@ function lookAheadMatch(s: TableState, opts: LegalAction[]): Action {
   for (const a of plain) {
     if (a.type === "play") {
       const cs = p.hand.filter((c) => a.ids.includes(c.id));
-      const same = cs.every((c) => c.rank === cs[0].rank);
+      const natural = cs.filter((c) => c.rank !== "JK");
+      const same = natural.every((c) => c.rank === natural[0]?.rank);
+      // Either joker plays alike.
       const key = [
-        same ? cs[0].rank + "×" + cs.length : a.ids.join(),
+        same
+          ? (natural[0]?.rank ?? "JK") + "×" + natural.length + "+" + (cs.length - natural.length)
+          : a.ids.map((id) => (id.startsWith("joker") ? "joker" : id)).join(),
         top !== null && suitsOf(cs) === top,
         a.ids.includes("♠3"),
       ].join("|");

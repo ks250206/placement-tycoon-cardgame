@@ -9,7 +9,7 @@ import type {
   TableEffect,
   TableState,
 } from "./model.ts";
-import { ranks } from "./market.ts";
+import { ranks, suits } from "./market.ts";
 import { gainInfluence, skills } from "./economy.ts";
 
 const key = (card: Card) => (card.rank === "JK" ? -1 : ranks.indexOf(card.rank));
@@ -18,6 +18,21 @@ const signature = (cards: Card[]) =>
     .map((c) => c.suit)
     .sort()
     .join("");
+const isJoker = (c: Card) => c.rank === "JK";
+// A lone joker beats any single, and only the spade 3 answers it.
+export const loneJoker = (cards: Card[] | undefined) => cards?.length === 1 && isJoker(cards[0]);
+// A joker stands in for any suit a lock asks for.
+function fitsLock(cards: Card[], lock: string) {
+  // Suits are single characters, so the lock splits into one suit per card.
+  const need = lock.split("");
+  for (const c of cards) {
+    if (isJoker(c)) continue;
+    const i = need.indexOf(c.suit);
+    if (i < 0) return false;
+    need.splice(i, 1);
+  }
+  return true;
+}
 export function matchOf(s: Pick<TableState, "match">): Match {
   if (!s.match) throw Error("対局が始まっていません");
   return s.match;
@@ -49,10 +64,17 @@ export function tableEffects(m: Match, rules: Rule[], cards: Card[], kind: Play[
   const effects: TableEffect[] = [];
   const set = kind === "set",
     rank = cards[0].rank;
-  if (cards[0].id === "♠3" && m.top?.cards[0].rank === "JK") effects.push("counter");
+  if (cards[0].id === "♠3" && loneJoker(m.top?.cards)) effects.push("counter");
   if (m.cut && set && rank === "4") effects.push("stop");
   if (set && cards.length === 4 && rules.includes("revolution")) effects.push("revolution");
-  if (m.top && !m.lock && rules.includes("lock") && signature(m.top.cards) === signature(cards))
+  // Only plays without jokers start a lock.
+  if (
+    m.top &&
+    !m.lock &&
+    rules.includes("lock") &&
+    ![...m.top.cards, ...cards].some(isJoker) &&
+    signature(m.top.cards) === signature(cards)
+  )
     effects.push("lock");
   if (set && rank === "J") effects.push("back");
   if (set && rank === "5" && rules.includes("skip")) effects.push("skip");
@@ -71,42 +93,61 @@ function combinations(group: Card[]) {
   for (const card of group) sets = sets.concat(sets.map((set) => [...set, card]));
   return sets.slice(1);
 }
+// Jokers are wild: they complete a set of up to four cards of one rank, fill a gap in a
+// run or extend it, and the two together make the strongest pair. A set lists its natural
+// cards first, so its first card names its rank; a run lists its cards in order.
 export function legalPlays(hand: Card[], m: Match, rules: Rule[]) {
-  const groups = Map.groupBy(hand, (c) => (c.rank === "JK" ? c.id : c.rank));
+  const jokers = hand.filter(isJoker),
+    naturals = hand.filter((c) => !isJoker(c));
+  // No joker, either one, or both.
+  const wilds: Card[][] = [[], ...jokers.map((j) => [j]), ...(jokers.length === 2 ? [jokers] : [])];
   const choices: Play[] = [];
-  function consider(cards: Card[], kind: Play["kind"]) {
+  function consider(cards: Card[], kind: Play["kind"], rank: number) {
     const first = cards[0],
-      rank = key(first),
       top = m.top;
     if (m.cut) {
       // While an 8 cut waits, only as many 4s as it had 8s can stop it.
       if (kind !== "set" || first.rank !== "4" || cards.length !== top?.cards.length) return;
     } else if (top && !isSandstorm(cards, kind, rules)) {
       if (cards.length !== top.cards.length || kind !== top.kind) return;
-      if (top.cards[0].rank === "JK") {
-        if (first.id !== "♠3") return;
-      } else if (first.rank !== "JK") {
-        if (m.lock && signature(cards) !== m.lock) return;
+      if (top.cards.every(isJoker)) {
+        // Only the spade 3 answers a lone joker; nothing answers both jokers.
+        if (!loneJoker(top.cards) || first.id !== "♠3") return;
+      } else if (!cards.every(isJoker)) {
+        if (m.lock && !fitsLock(cards, m.lock)) return;
         if ((m.revolution !== m.back ? top.rank - rank : rank - top.rank) <= 0) return;
       }
     }
     choices.push({ cards, kind, rank });
   }
-  for (const group of groups.values())
-    for (const cards of combinations(group)) consider(cards, "set");
+  for (const group of Map.groupBy(naturals, (c) => c.rank).values())
+    for (const cards of combinations(group))
+      for (const wild of wilds)
+        if (cards.length + wild.length <= 4) consider([...cards, ...wild], "set", key(cards[0]));
+  for (const wild of wilds) if (wild.length) consider(wild, "set", ranks.length);
   if (rules.includes("run"))
-    for (const group of Map.groupBy(
-      hand.filter((c) => key(c) >= 0 && c.rank !== "2"),
-      (c) => c.suit,
-    ).values()) {
-      group.sort((a, b) => key(a) - key(b));
-      for (let start = 0; start < group.length; start++)
-        for (
-          let end = start + 1;
-          end < group.length && key(group[end]) === key(group[end - 1]) + 1;
-          end++
-        )
-          if (end - start >= 2) consider(group.slice(start, end + 1), "run");
+    for (const suit of suits) {
+      // Runs stay within 3 to A and hold at least two natural cards.
+      const have = new Map(
+        naturals.filter((c) => c.suit === suit && c.rank !== "2").map((c) => [key(c), c]),
+      );
+      for (let start = 0; start <= 9; start++)
+        for (let end = start + 2; end <= 11; end++) {
+          const span = end - start + 1;
+          const gaps = Array.from({ length: span }, (_, i) => start + i).filter(
+            (k) => !have.has(k),
+          );
+          if (gaps.length > jokers.length || span - gaps.length < 2) continue;
+          const fills = gaps.length === 1 ? jokers.map((j) => [j]) : [jokers.slice(0, gaps.length)];
+          for (const fill of fills) {
+            let next = 0;
+            const cards = Array.from(
+              { length: span },
+              (_, i) => have.get(start + i) ?? fill[next++],
+            );
+            consider(cards, "run", start);
+          }
+        }
     }
   return choices;
 }
@@ -210,7 +251,7 @@ export function resolvePlay(
       (skill === "8" && !m.cut) ||
       effects.includes("stop") ||
       effects.includes("sandstorm") ||
-      (play && previous?.cards[0].rank === "JK");
+      (play && loneJoker(previous?.cards));
     if (clears) clearTable(s);
     else s.active = next[skipped];
   }

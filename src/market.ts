@@ -7,16 +7,15 @@ export const cards: MarketCard[] = suits.flatMap((suit) =>
     id: suit + rank,
     suit,
     rank,
-    price: suit === "♠" && rank === "3" ? 2 : prices[i],
+    // The spade 3 answers a lone joker, so it costs as much as a 2.
+    price: suit === "♠" && rank === "3" ? 3 : prices[i],
   })),
 );
 // Cards dealt before the market opens. The rest of each 13-card hand is bought or drawn.
 export const opening = 9;
 export const handSize = 13;
 export const jokers = ["I", "II"].map((n): Card => ({ id: "joker" + n, rank: "JK", suit: "★" }));
-// Jokers left in the deck are sold too, at a fixed price. The winner of the last match may
-// not buy one, so a win does not hand the next round's strongest card to the same player.
-export const jokerPrice = 3;
+// All 54 cards. Jokers are dealt but never sold.
 export const wares: Card[] = [...cards, ...jokers];
 
 function shuffle(deck: Card[], random: () => number) {
@@ -32,7 +31,7 @@ export function dealOpening(s: GameState, random: () => number) {
   const deck = shuffle([...cards, ...jokers], random);
   s.players.forEach((p) => (p.hand = deck.splice(0, opening)));
   s.pool = deck;
-  s.stock = wares.filter((c) => deck.includes(c)).map((c) => c.id);
+  s.stock = cards.filter((c) => deck.includes(c)).map((c) => c.id);
 }
 // Fill every hand to 13 from the shuffled remainder, which becomes the undealt pool.
 export function dealRest(s: GameState, random: () => number) {

@@ -1041,6 +1041,15 @@ export function mountTableau(
       flash: 0xf5e2bd,
       shake: 10,
     },
+    foul: {
+      title: "反則上がり",
+      sub: "最強の札で上がって最下位に",
+      cue: "slash",
+      accent: 0xff6b5a,
+      palette: ["#fff1ee", "#ff9d8c", "#b3261e"],
+      flash: 0xff8a7a,
+      shake: 6,
+    },
     stop: {
       title: "4止め",
       sub: "8切りを止めて親を奪う",

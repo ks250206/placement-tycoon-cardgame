@@ -5,6 +5,7 @@ import { newGame, transition, playerView, cpuAction, actions } from "../src/game
 import { matchStart } from "../src/match.ts";
 import { cards } from "../src/market.ts";
 import { gameEvents, sameGame } from "../src/board/events.ts";
+import { strategyOffers } from "../src/economy.ts";
 
 const card = (id: string): Card => cards.find((c) => c.id === id) ?? { id, rank: "JK", suit: "★" };
 const view = (s: GameState) => playerView(s, 0);
@@ -69,7 +70,8 @@ await test("配置で得点・技能・共有ルールを検出する", () => {
   list = gameEvents(view(after), view(next));
   assert.ok(list.some((e) => e.kind === "skill" && e.skill === "8"));
   next.active = 0;
-  const rule = transition(next, { type: "place", id: "revolution" });
+  const open = strategyOffers(next).find((o) => o.rule && o.enabled)!;
+  const rule = transition(next, { type: "place", id: open.id });
   assert.ok(kinds(next, rule).includes("rule"));
 });
 

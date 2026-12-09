@@ -148,15 +148,20 @@ function marketTable(hand: string[], round = 1) {
   s.contest = { name: "定例会", prizes: [20, 12, 10, 8] };
   return s;
 }
-await test("見えている手札と組になる札を買い、組にならない最も弱い札を山へ戻す", () => {
+await test("賞金の厚い試合では手札と組になる札を買い、組にならない最も価値の低い札を山へ戻す", () => {
   const hand = ["♠2", "♥A", "♦A", "♣9", "♥9", "♠Q", "♣Q", "♥4", "♦6"];
   const s = marketTable(hand);
+  s.contest = { name: "頂上決戦", prizes: [32, 12, 6, 4] };
   const a = decide(s);
   assert.ok(a?.type === "reserve");
   assert.ok(hand.some((id) => card(id).rank === card(a.id).rank));
-  assert.equal(a.out, "♥4");
+  // With revolutions always possible, a middle card is worth less than a 4.
+  assert.equal(a.out, "♦6");
+  // A thin first prize does not pay for the card and the worker.
+  assert.deepEqual(decide(marketTable(hand)), { type: "pass" });
   // The last workers are kept for the strategy phase.
   const short = marketTable(hand);
+  short.contest = s.contest;
   short.players[0].workers = 3;
   assert.deepEqual(decide(short), { type: "pass" });
 });

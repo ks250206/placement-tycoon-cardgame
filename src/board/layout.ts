@@ -1,7 +1,7 @@
 import type { PlayerView } from "../model.ts";
 import type { StrategyOffer } from "../economy.ts";
 import type { Command, ClearingTrick, Layout, Piece } from "./types.ts";
-import { contestLine, effectNames, ruleLine } from "./presentation.ts";
+import { contestLine, effectNames, eventName, ruleLine } from "./presentation.ts";
 import { matchOf, trickCards } from "../match.ts";
 import { ranks } from "../market.ts";
 import {
@@ -140,11 +140,14 @@ function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) 
   const ruleY = top + 4 * (ch + 8) + ch / 2;
   text(
     c,
-    "今回の共有ルール　" + ruleLine(s),
+    "今回の共有ルール　" + ruleLine(s) + (s.event ? "　＋ イベント " + eventName(s) : ""),
     left + (13 * cw - 6) / 2,
     ruleY - (layout.portrait ? 0 : 12),
     layout.portrait ? 24 : 30,
     "#4a3a2a",
+    undefined,
+    undefined,
+    13 * cw - 20,
   );
   if (!layout.portrait)
     text(
@@ -470,6 +473,7 @@ function drawMatch(
   text(c, last || "最初の札を出してください", mid, 622, last ? 34 : 27, "#f5e8be");
   const conditions = [
     s.rules.length ? ruleLine(s) : "基本ルール",
+    eventName(s),
     match.revolution ? "革命中" : "通常",
     match.back && "11バック",
     match.lock && "縛り " + match.lock,
@@ -483,6 +487,9 @@ function drawMatch(
     698,
     29,
     "#e0d2a6",
+    undefined,
+    undefined,
+    layout.width - 40,
   );
 }
 function drawHand(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout, selected: string[]) {

@@ -59,12 +59,13 @@ export function text(
   color: string | CanvasGradient,
   font = 'Cinzel, Georgia, "Yu Mincho", "Noto Serif CJK JP", serif',
   weight = "bold",
+  maxWidth?: number,
 ) {
   c.font = weight + " " + size + "px " + font;
   c.textAlign = "center";
   c.textBaseline = "middle";
   c.fillStyle = color;
-  c.fillText(String(value), x, y);
+  c.fillText(String(value), x, y, maxWidth);
 }
 function engraving(
   c: CanvasRenderingContext2D,

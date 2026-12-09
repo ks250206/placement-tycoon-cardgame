@@ -4,6 +4,7 @@ import { cards, ranks, suits } from "./market.ts";
 import { marketOffers, strategyOffers, type StrategyOffer } from "./economy.ts";
 import { forbiddenFinish, legalPlays, matchOf } from "./match.ts";
 import { lookAhead } from "./search.ts";
+import { matchPrizes } from "./matchEvents.ts";
 
 // Values chosen by seat-rotated simulation against the earlier CPU and fixed strategies.
 // Investing pays 2G a round, so it is bought while the rounds left repay its price by this
@@ -67,6 +68,8 @@ interface Table {
   // The sandstorm (three 3s clear anything) and the 4 stop of 8 cuts.
   storm: boolean;
   stop: boolean;
+  // The spade-3 night: the ♠3 beats any single.
+  night: boolean;
 }
 const power = (c: Card, reversed: boolean) =>
   c.rank === "JK" ? 100 : reversed ? 12 - key(c) : key(c);
@@ -116,7 +119,9 @@ function answerable(g: Group, t: Table) {
   if (t.storm && g.kind === "set" && n === 3 && first.rank === "3") return false;
   // Three unseen 3s may be a sandstorm, which goes on anything.
   if (t.storm && unseenOf("3") + wilds >= 3 && unseenOf("3") >= 2) return true;
-  if (first.rank === "JK") return n === 1 && t.unseen.some((c) => c.id === "♠3");
+  const spade3 = t.unseen.some((c) => c.id === "♠3");
+  if (first.rank === "JK") return n === 1 && spade3;
+  if (t.night && n === 1 && spade3) return true;
   if (g.kind === "set") {
     if (t.eight && first.rank === "8")
       return t.stop && unseenOf("4") > 0 && unseenOf("4") + wilds >= n;
@@ -155,6 +160,7 @@ function tableOf(s: TableState): Table {
     eight: p.equipped.includes("8"),
     storm: s.rules.includes("sandstorm"),
     stop: s.rules.includes("stop"),
+    night: m.spadeNight,
   };
 }
 
@@ -528,7 +534,7 @@ function market(s: TableState, opts: LegalAction[]): Action {
   if (p.workers <= keepWorkers) return pass;
   const count = (rank: string) => p.hand.filter((c) => c.rank === rank).length;
   const worth = (c: Card) => (c.rank === "JK" ? jokerWeight : rankWeight[key(c)]);
-  const prizes = s.contest.prizes;
+  const prizes = matchPrizes(s);
   const win = prizes[0] - (prizes[1] + prizes[2] + prizes[3]) / 3 + leadValue;
   const offers = new Map(marketOffers(s).map((o) => [o.id, o]));
   let best: { a: Action; net: number } | null = null;

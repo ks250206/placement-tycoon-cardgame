@@ -1,4 +1,4 @@
-import type { Action, Card, GameState, Rank, Rule, Skill } from "../src/model.ts";
+import type { Action, Card, GameState, MatchEvent, Rank, Rule, Skill } from "../src/model.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -21,12 +21,15 @@ import {
   sortedHand,
 } from "../src/board/presentation.ts";
 import { legalPlays, matchStart, matchOf, trickCards } from "../src/match.ts";
+import { drawEvent, matchEvents, matchPrizes } from "../src/matchEvents.ts";
 const card = (id: string): Card => cards.find((c) => c.id === id) ?? { id, rank: "JK", suit: "★" };
 function strategy() {
   const s = newGame(1);
-  // No rule drawn for the round, so every rule is for sale.
+  // No rule drawn for the round, so every rule is for sale, and no match event.
   s.drawn = [];
   s.rules = [];
+  s.event = null;
+  s.luckySuit = null;
   s.phase = "strategy";
   s.active = 0;
   s.order = [0, 1, 2, 3];
@@ -248,7 +251,10 @@ await test("4人15試合を合法手だけで完走し、毎手54枚を保存、
     }
     if (next.phase === "settlement" && s.phase === "match") {
       next.receipts.forEach(({ id, base, bonus }, rank) => {
-        assert.equal(base, s.contest.prizes[rank]);
+        // Events change the prizes: a jackpot, a gekokujo win and the lucky suit.
+        const prizes = matchPrizes(s);
+        if (s.event === "gekokujo" && next.receipts[0].id === s.order[3]) prizes[0] *= 2;
+        assert.equal(base, prizes[rank] + (next.match!.lucky.includes(id) ? 6 : 0));
         assert.equal(bonus, rank >= 2 ? Math.min(8, 2 * (s.players[id].streak + 1)) : 0);
         assert.equal(next.players[id].vp, s.players[id].vp);
       });
@@ -716,4 +722,142 @@ await test("連敗ボーナスは3位と4位だけ。2位は1位と同じく連�
     s.players.map((p) => p.streak),
     [0, 0, 3, 3],
   );
+});
+
+// A match on the given hands with an event. The order is the last match's places.
+function evented(hands: string[][], event: MatchEvent, order = [0, 1, 2, 3]) {
+  const s = strategy();
+  s.event = event;
+  s.luckySuit = event === "lucky" ? "♦" : null;
+  s.order = order;
+  s.rules = [];
+  s.players.forEach((p, i) => {
+    p.hand = hands[i].map(card);
+    p.equipped = [];
+  });
+  matchStart(s);
+  return s;
+}
+const handOf = (s: GameState, i: number) => s.players[i].hand.map((c) => c.id).sort();
+// The last player out ends the match: the others are already placed.
+function finish(s: GameState, ranking: number[], last: number, id: string) {
+  matchOf(s).ranking = ranking;
+  s.active = last;
+  return transition(s, { type: "play", ids: [id] });
+}
+
+await test("試合イベントは約3割のラウンドで起き、初回は前の試合を見るイベントを除く", () => {
+  const s = strategy();
+  const seq =
+    (...xs: number[]) =>
+    () =>
+      xs.shift()!;
+  drawEvent(s, seq(0.3));
+  assert.equal(s.event, null);
+  s.round = 1;
+  drawEvent(s, seq(0.29, 0.999));
+  assert.equal(s.event, "spade3");
+  s.round = 2;
+  drawEvent(s, seq(0.1, 0.999));
+  assert.equal(s.event, "underdog");
+  drawEvent(s, seq(0.1, 5.5 / 8, 0));
+  assert.equal(s.event, "lucky");
+  assert.equal(s.luckySuit, "♠");
+  let x = 1,
+    n = 0;
+  const random = () => (x = (x * 48271) % 2147483647) / 2147483647;
+  for (let i = 0; i < 6000; i++) {
+    s.round = 1 + (i % 15);
+    drawEvent(s, random);
+    // The asserts above narrowed s.event, so read it afresh.
+    const event = s.event as MatchEvent | null;
+    if (!event) continue;
+    n++;
+    if (s.round === 1) assert.ok(!matchEvents[event].looksBack);
+    if (event !== "lucky") assert.equal(s.luckySuit, null);
+  }
+  assert.ok(n / 6000 > 0.27 && n / 6000 < 0.33, String(n / 6000));
+});
+
+await test("革命スタートは革命状態で始まり、親は最下位からは前の試合の最下位が最初に出す", () => {
+  let s = evented([["♠4"], ["♦5"], ["♣6"], ["♥7"]], "revolution", [2, 0, 3, 1]);
+  assert.equal(matchOf(s).revolution, true);
+  assert.equal(s.active, 2);
+  assert.ok(s.log.some((l) => l.includes("試合イベント　革命スタート")));
+  s = evented([["♠4"], ["♦5"], ["♣6"], ["♥7"]], "underdog", [2, 0, 3, 1]);
+  assert.equal(matchOf(s).revolution, false);
+  assert.equal(s.active, 1);
+  // The underdog leads even over a rule buyer.
+  const t = strategy();
+  t.event = "underdog";
+  t.order = [2, 0, 3, 1];
+  t.lead = 0;
+  t.players.forEach((p) => (p.hand = [card("♠4")]));
+  matchStart(t);
+  assert.equal(t.active, 1);
+});
+
+await test("カード献上は4位から1位へ強い2枚、3位から2位へ1枚。受け取った側は弱い札を返す", () => {
+  const s = evented(
+    [
+      ["♠4", "♠9", "♠K"],
+      ["♦3", "♦7", "♦2", "jokerI"],
+      ["♣3", "♣5", "♣A"],
+      ["♥4", "♥Q", "♥8"],
+    ],
+    "tribute",
+    [2, 0, 3, 1],
+  );
+  assert.deepEqual(handOf(s, 0), ["♠9", "♠K", "♥Q"].sort());
+  assert.deepEqual(handOf(s, 1), ["♦3", "♦7", "♣3", "♣5"].sort());
+  assert.deepEqual(handOf(s, 2), ["♣A", "jokerI", "♦2"].sort());
+  assert.deepEqual(handOf(s, 3), ["♥4", "♥8", "♠4"].sort());
+});
+
+await test("カード回しは全員が同時に一番弱い札を次の人へ渡す", () => {
+  const s = evented(
+    [
+      ["♠4", "♠9"],
+      ["♦3", "♦K"],
+      ["♣5", "♣7"],
+      ["♥6", "♥2"],
+    ],
+    "pass",
+  );
+  assert.deepEqual(handOf(s, 0), ["♠9", "♥6"].sort());
+  assert.deepEqual(handOf(s, 1), ["♦K", "♠4"].sort());
+  assert.deepEqual(handOf(s, 2), ["♣7", "♦3"].sort());
+  assert.deepEqual(handOf(s, 3), ["♥2", "♣5"].sort());
+});
+
+await test("下剋上は前の試合の最下位が1位で賞金2倍、ジャックポットは1位+15G、ラッキースートで上がると+6G", () => {
+  const prizes = [16, 12, 10, 8];
+  const run = (event: MatchEvent, ranking: number[], last: number, id: string) => {
+    const s = evented(
+      [0, 1, 2, 3].map((i) => (i === last ? [id] : [])),
+      event,
+    );
+    s.contest = { name: "試合", prizes };
+    return finish(s, ranking, last, id).receipts;
+  };
+  // Player 3 was last in the last match.
+  assert.deepEqual(run("gekokujo", [3, 1, 2], 0, "♠5")[0], { id: 3, base: 32, bonus: 0 });
+  assert.deepEqual(run("gekokujo", [1, 3, 2], 0, "♠5")[0], { id: 1, base: 16, bonus: 0 });
+  assert.deepEqual(run("jackpot", [1, 3, 2], 0, "♠5")[0], { id: 1, base: 31, bonus: 0 });
+  // The lucky suit is ♦ here.
+  assert.equal(run("lucky", [1, 0, 2], 3, "♦5")[3].base, 8 + 6);
+  assert.equal(run("lucky", [1, 0, 2], 3, "♠5")[3].base, 8);
+});
+
+await test("スペ3の夜は♠3がどの単体にも勝って場を流す", () => {
+  let s = evented([["♠2", "♠K"], ["♠3", "♦4"], ["♣6"], ["♥7"]], "spade3");
+  s = play(s, ["♠2"]);
+  assert.ok(playIds(s).includes("♠3"));
+  s = play(s, ["♠3"]);
+  assert.equal(matchOf(s).top, null);
+  assert.equal(s.active, 1);
+  // Without the event the ♠3 is a plain 3.
+  s = evented([["♠2", "♠K"], ["♠3", "♦4"], ["♣6"], ["♥7"]], "jackpot");
+  s = play(s, ["♠2"]);
+  assert.ok(!playIds(s).includes("♠3"));
 });

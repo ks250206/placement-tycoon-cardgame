@@ -487,7 +487,8 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
         h,
       );
       hits.length = 0;
-      const bh = Math.min(h * 0.4, m.short ? 170 : 260, w * 0.6);
+      // A match event adds a line, so the banner grows.
+      const bh = Math.min(h * 0.45, (m.short ? 170 : 260) * (s.event ? 1.2 : 1), w * 0.6);
       stamp(popup, "round", 0, (h - bh) / 2, 400, w, bh, (c) => {
         reading = roundBanner(c, w, bh, s);
       });

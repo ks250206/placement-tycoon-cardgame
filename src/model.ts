@@ -20,6 +20,16 @@ export type TableEffect =
   | "stop"
   // Going out on the strongest card or a joker: the player drops to the bottom of the match.
   | "foul";
+// Events that some rounds turn up for their match (see matchEvents.ts).
+export type MatchEvent =
+  | "revolution"
+  | "tribute"
+  | "gekokujo"
+  | "jackpot"
+  | "pass"
+  | "lucky"
+  | "spade3"
+  | "underdog";
 export type Phase =
   | "market"
   | "contract"
@@ -59,6 +69,10 @@ export interface Match {
   // Players who went out on a forbidden card, in that order. They rank below everyone else,
   // the first of them last.
   fouls: number[];
+  // On the spade 3 night, a lone ♠3 beats any single.
+  spadeNight: boolean;
+  // Players who went out with the lucky suit in their last play.
+  lucky: number[];
   ranking: number[];
   discard: Card[];
   trickStart: number;
@@ -94,6 +108,9 @@ export interface TableState {
   initialRules: Rule[];
   // The shared rules drawn at random for this round, on for free beside any bought.
   drawn: Rule[];
+  // This round's match event, if any, and the suit a lucky-suit event names.
+  event: MatchEvent | null;
+  luckySuit: Suit | null;
   occupied: Record<string, number[]>;
   log: string[];
   receipts: { id: number; base: number; bonus: number }[];

@@ -248,7 +248,7 @@ await test("4人15試合を合法手だけで完走し、毎手54枚を保存、
     if (next.phase === "settlement" && s.phase === "match") {
       next.receipts.forEach(({ id, base, bonus }, rank) => {
         assert.equal(base, s.contest.prizes[rank]);
-        assert.equal(bonus, rank ? Math.min(8, 2 * (s.players[id].streak + 1)) : 0);
+        assert.equal(bonus, rank >= 2 ? Math.min(8, 2 * (s.players[id].streak + 1)) : 0);
         assert.equal(next.players[id].vp, s.players[id].vp);
       });
     }
@@ -667,5 +667,31 @@ await test("最強の札（2、革命中は3）やジョーカーを含む組で
   assert.deepEqual(
     s.receipts.map((r) => r.id),
     [3, 2, 1, 0],
+  );
+});
+
+await test("連敗ボーナスは3位と4位だけ。2位は1位と同じく連敗が途切れる", () => {
+  let s = ruled([["♠K"], ["♦4"], ["♣5", "♣6"], ["♥7", "♥8"]], []);
+  s.players.forEach((p) => (p.streak = 2));
+  s = play(s, ["♠K"]);
+  for (let n = 0; n < 3; n++) s = transition(s, { type: "pass" });
+  s = play(s, ["♦4"]);
+  s = play(s, ["♣5"]);
+  s = play(s, ["♥7"]);
+  s = transition(s, { type: "pass" });
+  s = play(s, ["♥8"]);
+  assert.equal(s.phase, "settlement");
+  assert.deepEqual(
+    s.receipts.map((r) => [r.id, r.bonus]),
+    [
+      [0, 0],
+      [1, 0],
+      [3, 6],
+      [2, 6],
+    ],
+  );
+  assert.deepEqual(
+    s.players.map((p) => p.streak),
+    [0, 0, 3, 3],
   );
 });

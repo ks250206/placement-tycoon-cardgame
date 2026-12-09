@@ -188,7 +188,9 @@ function settle(s: GameState) {
   const { prizes, faction } = s.contest;
   s.receipts = m.ranking.map((id, rank) => {
     const p = s.players[id];
-    p.streak = rank ? p.streak + 1 : 0;
+    // Only 3rd and 4th place count as losses: they extend the losing streak and earn its
+    // bonus. 1st and 2nd end it.
+    p.streak = rank >= 2 ? p.streak + 1 : 0;
     const bonus = 2 * Math.min(4, p.streak);
     p.gold += prizes[rank] + bonus;
     return { id, base: prizes[rank], bonus };

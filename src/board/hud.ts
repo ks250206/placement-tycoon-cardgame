@@ -3,6 +3,7 @@ import type { BoardModel, Command, Page, Rect, ScreenHit } from "./types.ts";
 import { factions, rules, score, skills } from "../economy.ts";
 import {
   contestLine,
+  eventName,
   phases,
   ruleLine,
   turnName,
@@ -11,6 +12,7 @@ import {
   wouldFoul,
 } from "./presentation.ts";
 import { box, context2D, text } from "./print.ts";
+import { eventLine } from "../matchEvents.ts";
 
 export const sans = '"Noto Sans CJK JP","Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif';
 export const serif = 'Cinzel,Georgia,"Yu Mincho","Noto Serif CJK JP",serif';
@@ -510,6 +512,7 @@ const help = [
   "光る手札は効果を使える組み合わせに含まれます。個人技能は対応する数字の組だけで発動します。7渡し・10捨ては手放す札を、Qボンバーは全員に捨てさせるランクを手札から選びます。",
   "装備中の技能は上の4席に表示されます。席を押すと、所有技能や確保札も確認できます。",
   "CPUの強さはタイトルで選べます。「強い」CPUは、見えない札を何通りも配り直して先を読んで出します。",
+  "約3割のラウンドでは試合イベント（革命スタート、カード献上、下剋上、ジャックポット、カード回し、ラッキースート、スペ3の夜、親は最下位から）が起き、ラウンドの初めに表示されます。",
   "試合の賞金はラウンドごとの試合カードで決まり、次回へ持ち越します。共有ルールを買った人は試合の親として最初に出し、革命派の影響力を得ます。",
   "VPは配置と同盟で獲得します。最終ラウンドの得点マスは、最後の試合の後に順位順で開きます。",
 ];
@@ -550,6 +553,7 @@ function pageCopy(page: Page, s: PlayerView): [string, string[]] {
       "共有ルール　" +
         (s.rules.map((k) => rules[k] + (s.drawn.includes(k) ? "（抽選）" : "")).join("・") ||
           "基本ルール"),
+      "試合イベント　" + (eventLine(s) || "なし"),
       ...(s.pool.some(Boolean)
         ? ["未配布札　" + s.pool.map((c) => c?.id ?? "非公開").join("・")]
         : []),
@@ -610,11 +614,14 @@ export function roundBanner(c: CanvasRenderingContext2D, w: number, h: number, s
     c.fillRect(0, y, w, size);
   }
   const names = s.drawn.map((r) => rules[r]);
+  // A match event takes a line of its own below the rule names, which move up to make room.
+  const event = eventLine(s),
+    at = event ? 0.42 : 0.5;
   line(
     c,
     "ROUND " + String(s.round).padStart(2, "0") + " / " + s.rounds + "　·　今回のルール",
     mid,
-    h * 0.2,
+    h * (event ? 0.16 : 0.2),
     h * 0.085,
     gold,
     "center",
@@ -624,7 +631,7 @@ export function roundBanner(c: CanvasRenderingContext2D, w: number, h: number, s
   );
   const text = names.length ? names.join(" ・ ") : "基本ルール";
   // The names fill most of the width at most, so two rules still fit on a phone.
-  const size = Math.min(h * 0.3, (w * 0.8) / Math.max(4, text.length * 0.9));
+  const size = Math.min(h * (event ? 0.24 : 0.3), (w * 0.8) / Math.max(4, text.length * 0.9));
   c.save();
   c.font = "900 " + size + "px " + serif;
   c.textAlign = "center";
@@ -634,21 +641,54 @@ export function roundBanner(c: CanvasRenderingContext2D, w: number, h: number, s
   c.strokeStyle = "#2a1604";
   c.shadowColor = "rgba(0,0,0,.5)";
   c.shadowBlur = size * 0.3;
-  c.strokeText(text, mid, h * 0.5, w * 0.92);
+  c.strokeText(text, mid, h * at, w * 0.92);
   c.shadowBlur = 0;
-  const fill = c.createLinearGradient(0, h * 0.5 - size / 2, 0, h * 0.5 + size / 2);
+  const fill = c.createLinearGradient(0, h * at - size / 2, 0, h * at + size / 2);
   fill.addColorStop(0, names.length ? "#fff3c6" : "#f4f0e2");
   fill.addColorStop(0.55, names.length ? "#efc566" : "#d9d3c0");
   fill.addColorStop(1, names.length ? "#c08a35" : "#a9a390");
   c.fillStyle = fill;
-  c.fillText(text, mid, h * 0.5, w * 0.92);
+  c.fillText(text, mid, h * at, w * 0.92);
   c.restore();
-  line(c, contestLine(s, w < 600), mid, h * 0.8, h * 0.075, light, "center", sans, 700, w * 0.9);
+  if (event) {
+    // The event sits on a red plate, its name first.
+    const plate = Math.min(w * 0.9, Math.max(w * 0.5, h * 0.065 * event.length * 1.05));
+    c.fillStyle = "rgba(122,28,22,.88)";
+    c.fillRect(mid - plate / 2, h * 0.62, plate, h * 0.12);
+    c.fillStyle = "#e3c27a";
+    c.fillRect(mid - plate / 2, h * 0.62, plate, 1.5);
+    c.fillRect(mid - plate / 2, h * 0.74 - 1.5, plate, 1.5);
+    line(
+      c,
+      "EVENT　" + event,
+      mid,
+      h * 0.68,
+      h * 0.065,
+      "#ffe7b0",
+      "center",
+      sans,
+      800,
+      plate - 12,
+    );
+  }
+  line(
+    c,
+    contestLine(s, w < 600),
+    mid,
+    h * (event ? 0.85 : 0.8),
+    h * 0.075,
+    light,
+    "center",
+    sans,
+    700,
+    w * 0.9,
+  );
   return (
     "第" +
     s.round +
     "ラウンド 今回のルール　" +
     (names.length ? names.join("・") : "基本ルール") +
+    (event ? "　試合イベント　" + event : "") +
     "　" +
     contestLine(s)
   );
@@ -770,7 +810,9 @@ export function phaseBanner(c: CanvasRenderingContext2D, w: number, h: number, s
   if (s.phase === "market")
     line(
       c,
-      contestLine(s, true) + (s.drawn.length ? "　＋ " + ruleLine(s) : ""),
+      contestLine(s, true) +
+        (s.drawn.length ? "　＋ " + ruleLine(s) : "") +
+        (s.event ? "　＋ " + eventName(s) : ""),
       w / 2,
       h * 0.79,
       h * 0.13,

@@ -3,6 +3,7 @@ import type { BoardModel, Button, ClearingTrick, Command } from "./types.ts";
 import { factions, rules, skills, score } from "../economy.ts";
 import { ranks, suits } from "../market.ts";
 import { forbiddenFinish, tableEffects } from "../match.ts";
+import { matchEvents, matchPrizes } from "../matchEvents.ts";
 
 export const phases = {
   market: ["I", "カードドラフト", "Card Market"],
@@ -69,7 +70,9 @@ export const sameSet = (a: string[], b: string[]) =>
   a.length === b.length && a.every((id) => b.includes(id));
 // The round's contest card, as one line: its name, the prizes by place and any influence.
 export function contestLine(s: TableState, short = false) {
-  const { name, prizes, faction } = s.contest;
+  const { name, faction } = s.contest;
+  // A jackpot raises the first prize.
+  const prizes = matchPrizes(s);
   const gold = short
     ? "1位 " + prizes[0] + "G"
     : prizes.map((g, i) => i + 1 + "位" + g + "G").join("・");
@@ -79,6 +82,11 @@ export function contestLine(s: TableState, short = false) {
 // The shared rules on this round, drawn ones first.
 export function ruleLine(s: TableState) {
   return s.rules.length ? s.rules.map((r) => rules[r]).join("・") : "なし";
+}
+// This round's match event, by name, with the lucky suit; empty when there is none.
+export function eventName(s: TableState) {
+  if (!s.event) return "";
+  return matchEvents[s.event].name + (s.event === "lucky" ? " " + s.luckySuit : "");
 }
 export const hasTurn = (s: TableState) => !["settlement", "finished"].includes(s.phase);
 export function turnName(s: TableState) {

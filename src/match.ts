@@ -11,6 +11,7 @@ import type {
 } from "./model.ts";
 import { ranks, suits } from "./market.ts";
 import { gainInfluence, skills } from "./economy.ts";
+import { eventLine, matchPrizes, tradeCards } from "./matchEvents.ts";
 
 const key = (card: Card) => (card.rank === "JK" ? -1 : ranks.indexOf(card.rank));
 const signature = (cards: Card[]) =>
@@ -45,16 +46,24 @@ export function matchStart(s: GameState): void {
     passed: [],
     lock: null,
     back: false,
-    revolution: false,
     direction: 1,
     cut: false,
     fouls: [],
+    // A revolution start event turns the order over from the first play.
+    revolution: s.event === "revolution",
+    spadeNight: s.event === "spade3",
+    lucky: [],
     ranking: [],
     discard: [],
     trickStart: 0,
   };
   s.phase = "match";
   s.active = s.lead ?? s.order[0];
+  if (!s.event) return;
+  // The last match's last place leads when the underdog event says so, ahead of a rule buyer.
+  if (s.event === "underdog") s.active = s.order[3];
+  for (const line of [eventLine(s), ...tradeCards(s)])
+    s.log.push("R" + s.round + " 試合イベント　" + line);
 }
 // Previous plays already live in discard. Keep only a boundary for the current trick.
 export function trickCards(m: Match | null): Card[] {
@@ -71,7 +80,13 @@ export function tableEffects(m: Match, rules: Rule[], cards: Card[], kind: Play[
   const effects: TableEffect[] = [];
   const set = kind === "set",
     rank = cards[0].rank;
-  if (cards[0].id === "♠3" && loneJoker(m.top?.cards)) effects.push("counter");
+  // The spade 3 answers a lone joker, and on the spade 3 night any single.
+  if (
+    cards[0].id === "♠3" &&
+    cards.length === 1 &&
+    (loneJoker(m.top?.cards) || (m.spadeNight && m.top?.cards.length === 1))
+  )
+    effects.push("counter");
   if (m.cut && set && rank === "4") effects.push("stop");
   // Four of a kind always turns the order over: the revolution is a basic rule.
   if (set && cards.length === 4) effects.push("revolution");
@@ -116,6 +131,8 @@ export function legalPlays(hand: Card[], m: Match, rules: Rule[]) {
     if (m.cut) {
       // While an 8 cut waits, only as many 4s as it had 8s can stop it.
       if (kind !== "set" || first.rank !== "4" || cards.length !== top?.cards.length) return;
+    } else if (m.spadeNight && top?.cards.length === 1 && cards.length === 1 && first.id === "♠3") {
+      // On the spade 3 night a lone ♠3 goes on any single.
     } else if (top && !isSandstorm(cards, kind, rules)) {
       if (cards.length !== top.cards.length || kind !== top.kind) return;
       if (top.cards.every(isJoker)) {
@@ -185,15 +202,20 @@ function settle(s: GameState) {
     [0, 1, 2, 3].find((i) => !m.ranking.includes(i) && !m.fouls.includes(i))!,
     ...m.fouls.slice().reverse(),
   );
-  const { prizes, faction } = s.contest;
+  const { faction } = s.contest;
+  const prizes = matchPrizes(s);
+  // Gekokujo: the last match's last place doubles the first prize by winning this one.
+  if (s.event === "gekokujo" && m.ranking[0] === s.order[3]) prizes[0] *= 2;
   s.receipts = m.ranking.map((id, rank) => {
     const p = s.players[id];
     // Only 3rd and 4th place count as losses: they extend the losing streak and earn its
     // bonus. 1st and 2nd end it.
     p.streak = rank >= 2 ? p.streak + 1 : 0;
     const bonus = 2 * Math.min(4, p.streak);
-    p.gold += prizes[rank] + bonus;
-    return { id, base: prizes[rank], bonus };
+    // Going out with the lucky suit adds to the prize.
+    const base = prizes[rank] + (m.lucky.includes(id) ? 6 : 0);
+    p.gold += base + bonus;
+    return { id, base, bonus };
   });
   if (faction !== undefined) gainInfluence(s, m.ranking[0], faction);
   s.phase = "settlement";
@@ -264,7 +286,8 @@ export function resolvePlay(
       fouled = true;
       m.fouls.push(id);
       m.lastEffects = [...m.lastEffects, "foul"];
-    }
+    } else if (!p.hand.length && s.luckySuit && play.cards.some((c) => c.suit === s.luckySuit))
+      m.lucky.push(id);
     finish([id, ...seats(id, m.direction)]);
   }
   if (m.ranking.length + m.fouls.length === 3) settle(s);
@@ -279,7 +302,7 @@ export function resolvePlay(
       (skill === "8" && !m.cut) ||
       effects.includes("stop") ||
       effects.includes("sandstorm") ||
-      (play && loneJoker(previous?.cards));
+      effects.includes("counter");
     if (clears) clearTable(s);
     else s.active = next[skipped];
   }

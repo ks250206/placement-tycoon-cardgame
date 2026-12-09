@@ -12,6 +12,7 @@ import { cards, dealOpening, dealRest, ranks } from "./market.ts";
 import { factions, rules, level, slots, marketOffers, strategyOffers, place } from "./economy.ts";
 import { legalPlays, matchStart, matchOf, resolvePlay } from "./match.ts";
 import { contestDeck } from "./contests.ts";
+import { drawEvent } from "./matchEvents.ts";
 import { cpuAction } from "./cpu.ts";
 
 export { cpuAction };
@@ -42,6 +43,8 @@ export function newGame(
     rules: [...activeRules],
     initialRules: [...activeRules],
     drawn: [],
+    event: null,
+    luckySuit: null,
     occupied: {},
     log: [],
     receipts: [],
@@ -78,6 +81,7 @@ export function newGame(
   s.contest = s.contests.shift()!;
   dealOpening(s, () => random(s));
   drawRules(s);
+  drawEvent(s, () => random(s));
   return s;
 }
 // Each round turns on none, one or two more shared rules at random, shown with the contest
@@ -175,6 +179,7 @@ function nextRound(s: GameState) {
   s.order = s.receipts.map((r) => r.id);
   s.shared = factions.map((_, f) => s.players.reduce((n, p) => n + p.influence[f], 0) >= 6);
   drawRules(s);
+  drawEvent(s, () => random(s));
   s.occupied = {};
   s.pool = [];
   s.match = null;

@@ -40,13 +40,13 @@ function decide(s: PlayerView, policy: (typeof policies)[number]): Action | unde
       : { type: "pass" };
   }
   if (s.phase !== "strategy") return cpuAction(s);
-  const standard = ["vp2", "vp1", "vp0", "bank"];
+  const standard = ["vp", "bank"];
   const goals = {
-    カード: ["revolution", "run"],
+    カード: ["run"],
     節約: ["bank"],
-    投資: s.round < 12 ? ["invest", "bank"] : [],
+    投資: s.round < s.rounds - 3 ? ["invest", "bank"] : [],
     技能: ["skill8", "skill7", "skill10", "skillQ"],
-    単一派閥: ["support2", "fvp2-3", "fvp2-2", "diplomacy2"],
+    単一派閥: ["support2", "diplomacy2"],
     複数派閥: Array.from({ length: 5 }, (_, i) => "support" + ((s.round + i) % 5)),
     直接VP: [],
   };

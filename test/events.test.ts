@@ -61,9 +61,9 @@ await test("配置で得点・技能・共有ルールを検出する", () => {
   s.active = 0;
   s.order = [0, 1, 2, 3];
   s.players[0].gold = 60;
-  let after = transition(s, { type: "place", id: "vp0" });
+  let after = transition(s, { type: "place", id: "vp" });
   let list = gameEvents(view(s), view(after));
-  assert.ok(list.some((e) => e.kind === "place" && e.space === "vp0"));
+  assert.ok(list.some((e) => e.kind === "place" && e.space === "vp"));
   assert.ok(list.some((e) => e.kind === "vp" && e.delta === 1));
   after.active = 0;
   const next = transition(after, { type: "place", id: "skill8" });

@@ -209,13 +209,15 @@ function settle(s: GameState) {
   s.receipts = m.ranking.map((id, rank) => {
     const p = s.players[id];
     // Only 3rd and 4th place count as losses: they extend the losing streak and earn its
-    // bonus. 1st and 2nd end it.
+    // bonus, 1G a loss up to 4G, so that 4th place still pays less than 2nd. 1st and 2nd end it.
     p.streak = rank >= 2 ? p.streak + 1 : 0;
-    const bonus = 2 * Math.min(4, p.streak);
-    // Going out with the lucky suit adds to the prize.
-    const base = prizes[rank] + (m.lucky.includes(id) ? 6 : 0);
+    const bonus = Math.min(4, p.streak);
+    // Going out with the lucky suit adds to the prize. Later contests also give points.
+    const base = prizes[rank] + (m.lucky.includes(id) ? 6 : 0),
+      vp = s.contest.vp?.[rank] ?? 0;
     p.gold += base + bonus;
-    return { id, base, bonus };
+    p.vp += vp;
+    return { id, base, bonus, vp };
   });
   if (faction !== undefined) gainInfluence(s, m.ranking[0], faction);
   s.phase = "settlement";

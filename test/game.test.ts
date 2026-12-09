@@ -10,7 +10,7 @@ import {
   humanAction,
   advanceCPU,
 } from "../src/game.ts";
-import { marketOffers, strategyOffers, score, slots } from "../src/economy.ts";
+import { marketOffers, strategyOffers, score, slots, thresholds } from "../src/economy.ts";
 import { cards, ranks } from "../src/market.ts";
 import {
   clearedTrick,
@@ -40,29 +40,43 @@ function strategy() {
   return s;
 }
 const place = (s: GameState, id: string) => transition(s, { type: "place", id });
-await test("派閥の同点維持・移転、得点枠共有、共有効果と契約の時間差", () => {
+await test("影響力が2と4に届くと1VPずつ。同盟は4以上の首位が持ち、同点では移らない。共有効果と契約の時間差", () => {
   let s = strategy();
+  // Gold no longer buys faction points: the old point spaces are gone.
+  assert.ok(!strategyOffers(s).some((o) => o.id.startsWith("fvp")));
+  s.players[2].influence[2] = 1;
+  s.active = 2;
+  s = place(s, "support2");
+  assert.equal(s.players[2].vp, 1);
   s.players[0].influence[0] = 3;
   s.players[1].influence[0] = 3;
+  s.active = 0;
   s = place(s, "support0");
-  assert.equal(score(s, 0), 2);
+  // Reaching 4 scores a point and wins the alliance, worth 2 more while held.
+  assert.equal(s.players[0].vp, 1);
+  assert.equal(s.allies[0], 0);
+  assert.equal(score(s, 0), 3);
+  s.active = 1;
   s = place(s, "diplomacy0");
+  // A tie at 4 reaches the threshold but leaves the alliance where it is.
+  assert.equal(s.players[1].vp, 1);
   assert.equal(s.allies[0], 0);
   s.active = 1;
   s = place(s, "diplomacy0");
-  assert.equal(score(s, 1), 2);
-  assert.equal(score(s, 0), 0);
-  s.active = 0;
-  s = place(s, "fvp0-2");
-  assert.equal(score(s, 0), 2);
-  assert.equal(place(s, "fvp0-3"), s);
+  // Influence 5 scores nothing by itself, but now leads and takes the alliance.
+  assert.equal(s.players[1].vp, 1);
+  assert.equal(s.allies[0], 1);
+  assert.equal(score(s, 1), 3);
+  assert.equal(score(s, 0), 1);
   assert.equal(s.shared[0], false);
   s.phase = "settlement";
-  s.receipts = [0, 1, 2, 3].map((id) => ({ id, base: 0, bonus: 0 }));
+  s.receipts = [0, 1, 2, 3].map((id) => ({ id, base: 0, bonus: 0, vp: 0 }));
   s = transition(s, { type: "continue" });
   assert.equal(s.shared[0], true);
   s = transition(s, { type: "contract", id: 0 });
   s = transition(s, { type: "contract", id: 0 });
+  // Player 3 also has influence now, and signs nothing.
+  s = transition(s, { type: "contract", id: null });
   assert.equal(s.players[0].level, 4);
   // 3G less 2 for the contract and 1 shared. Royalist discounts may reach 0G.
   assert.equal(marketOffers(s).find((o) => o.id === "♠2")!.cost, 0);
@@ -78,7 +92,7 @@ await test("投資と増員は次回から適用、精算の再実行を防止",
   assert.equal(p.workers, 3);
   assert.equal(p.totalWorkers, 5);
   s.phase = "settlement";
-  s.receipts = [1, 0, 2, 3].map((id) => ({ id, base: 0, bonus: 0 }));
+  s.receipts = [1, 0, 2, 3].map((id) => ({ id, base: 0, bonus: 0, vp: 0 }));
   s = transition(s, { type: "continue" });
   assert.equal(s.active, 1);
   assert.equal(s.players[0].gold, 88);
@@ -229,7 +243,7 @@ await test("諜報の交換と公開情報は現在のプールを参照", () =>
   assert.equal(s.pool[1].id, "♠3");
   assert.deepEqual(playerView(s, 1).pool, [null, null]);
 });
-await test("4人15試合を合法手だけで完走し、毎手54枚を保存、記録から同じ結果を再現", () => {
+await test("4人8試合を合法手だけで完走し、毎手54枚を保存、記録から同じ結果を再現", () => {
   let s = advanceCPU(newGame(2468)),
     steps = 0;
   const history: Action[] = [];
@@ -242,6 +256,7 @@ await test("4人15試合を合法手だけで完走し、毎手54枚を保存、
     if (next.pool.length) {
       const deck = [
         ...next.pool,
+        ...next.burned,
         ...next.players.flatMap((p) => p.hand),
         ...(next.match?.top?.cards ?? []),
         ...(next.match?.discard ?? []),
@@ -250,13 +265,18 @@ await test("4人15試合を合法手だけで完走し、毎手54枚を保存、
       assert.equal(new Set(deck.map((c) => c.id)).size, 54);
     }
     if (next.phase === "settlement" && s.phase === "match") {
-      next.receipts.forEach(({ id, base, bonus }, rank) => {
+      next.receipts.forEach(({ id, base, bonus, vp }, rank) => {
         // Events change the prizes: a jackpot, a gekokujo win and the lucky suit.
         const prizes = matchPrizes(s);
         if (s.event === "gekokujo" && next.receipts[0].id === s.order[3]) prizes[0] *= 2;
         assert.equal(base, prizes[rank] + (next.match!.lucky.includes(id) ? 6 : 0));
-        assert.equal(bonus, rank >= 2 ? Math.min(8, 2 * (s.players[id].streak + 1)) : 0);
-        assert.equal(next.players[id].vp, s.players[id].vp);
+        assert.equal(bonus, rank >= 2 ? Math.min(4, s.players[id].streak + 1) : 0);
+        // Later contests give points; the winner's influence may also reach a threshold.
+        assert.equal(vp, s.contest.vp?.[rank] ?? 0);
+        const f = s.contest.faction;
+        const threshold =
+          rank === 0 && f !== undefined && thresholds.includes(s.players[id].influence[f] + 1);
+        assert.equal(next.players[id].vp, s.players[id].vp + vp + Number(threshold));
       });
     }
     s = next;
@@ -265,7 +285,7 @@ await test("4人15試合を合法手だけで完走し、毎手54枚を保存、
   let replay = advanceCPU(newGame(2468));
   for (const a of history) replay = humanAction(replay, a);
   assert.deepEqual(s, replay);
-  assert.equal(s.round, 15);
+  assert.equal(s.round, 8);
   assert.equal(new Set(matchOf(s).ranking).size, 4);
 });
 
@@ -355,15 +375,15 @@ await test("♠3返し・4枚革命・11バックも予告し、7渡しは渡す
   );
 });
 
-await test("最終ラウンドの得点マスは試合後に開き、最終試合の順位順に残りのワーカーで配置する", () => {
+await test("最終ラウンドの一般VPは試合後に開き、最終試合の順位順に残りのワーカーで配置する", () => {
   let s = strategy();
-  s.round = 15;
+  s.round = 8;
   const offer = (id: string) => strategyOffers(s).find((o) => o.id === id)!;
-  assert.equal(offer("vp0").enabled, false);
+  assert.equal(offer("vp").enabled, false);
   assert.equal(offer("support0").enabled, true);
   s.phase = "settlement";
   s.players[1].workers = 0;
-  s.receipts = [2, 1, 0, 3].map((id) => ({ id, base: 0, bonus: 0 }));
+  s.receipts = [2, 1, 0, 3].map((id) => ({ id, base: 0, bonus: 0, vp: 0 }));
   assert.equal(actions(playerView(s, 0))[0].label, "最終得点配置へ");
   s = transition(s, { type: "continue" });
   assert.equal(s.phase, "final");
@@ -371,13 +391,13 @@ await test("最終ラウンドの得点マスは試合後に開き、最終試�
   assert.equal(s.active, 2);
   assert.ok(
     actions(playerView(s, 2)).every(
-      (a) => a.type === "pass" || (a.type === "place" && /^(vp|fvp)/.test(a.id)),
+      (a) => a.type === "pass" || (a.type === "place" && a.id === "vp"),
     ),
   );
-  assert.equal(offer("vp0").enabled, true);
+  assert.equal(offer("vp").enabled, true);
   assert.equal(offer("bank").enabled, false);
-  s = place(s, "vp2");
-  assert.equal(s.players[2].vp, 3);
+  s = place(s, "vp");
+  assert.equal(s.players[2].vp, 1);
   // The player with no workers left is skipped.
   assert.equal(s.active, 0);
   for (const id of [0, 3, 2, 0, 3]) {
@@ -386,6 +406,25 @@ await test("最終ラウンドの得点マスは試合後に開き、最終試�
     s = transition(s, { type: "pass" });
   }
   assert.equal(s.phase, "finished");
+  // Without the general point space the game ends with the last match.
+  const t = newGame(1, { generalVP: false });
+  t.round = 8;
+  t.phase = "settlement";
+  t.receipts = [2, 1, 0, 3].map((id) => ({ id, base: 0, bonus: 0, vp: 0 }));
+  assert.ok(!strategyOffers(t).some((o) => o.id === "vp"));
+  assert.equal(actions(playerView(t, 0))[0].label, "結果へ");
+  assert.equal(transition(t, { type: "continue" }).phase, "finished");
+});
+
+await test("終了点を決めたゲームは、誰かが届いたラウンドで終わる", () => {
+  const s = newGame(1, { goal: 10 });
+  s.phase = "settlement";
+  s.receipts = [2, 1, 0, 3].map((id) => ({ id, base: 0, bonus: 0, vp: 0 }));
+  s.players[2].vp = 9;
+  assert.equal(transition(s, { type: "continue" }).round, 2);
+  s.players[2].vp = 10;
+  assert.equal(transition(s, { type: "continue" }).phase, "final");
+  assert.throws(() => newGame(1, { hand: 12 }));
 });
 
 await test("共有ルールを買った人がその試合の親になり、革命派の影響力が1上がる", () => {
@@ -403,24 +442,28 @@ await test("共有ルールを買った人がその試合の親になり、革�
   assert.equal(s.active, 3);
 });
 
-await test("派閥支援はその場で2Gが戻り、外交は戻らない", () => {
+await test("派閥支援は払い戻しがなく、外交は支援より3G高い", () => {
   let s = strategy();
   s = place(s, "support0");
-  assert.equal(s.players[0].gold, 100 - 4 + 2);
+  assert.equal(s.players[0].gold, 100 - 4);
   s.active = 0;
   s = place(s, "diplomacy1");
-  assert.equal(s.players[0].gold, 98 - 7);
+  assert.equal(s.players[0].gold, 96 - 7);
 });
 
 await test("試合カードは毎ラウンド1枚公開され、段階ごとに賞金が上がり、1位に影響力を与える札もある", () => {
   const s = newGame(3);
-  assert.equal(s.contests.length, 14);
+  assert.equal(s.contests.length, 7);
   assert.ok(s.contest.prizes.length === 4);
   assert.equal(Object.hasOwn(playerView(s, 0), "contests"), false);
   const cards = [s.contest, ...s.contests];
   const best = (from: number, to: number) =>
     Math.max(...cards.slice(from, to).map((c) => c.prizes[0]));
-  assert.ok(best(0, 5) < best(10, 15));
+  assert.ok(best(0, 3) < best(6, 8));
+  // The middle stage gives the winner a point; the last stage two, and one to the runner-up.
+  assert.ok(cards.slice(0, 3).every((c) => !c.vp));
+  assert.ok(cards.slice(3, 6).every((c) => c.vp?.join() === "1,0,0,0"));
+  assert.ok(cards.slice(6).every((c) => c.vp?.join() === "2,1,0,0"));
   // A contest naming a faction gives its winner one influence there.
   const t = strategy();
   t.contest = { name: "王党派の茶会", prizes: [16, 12, 10, 8], faction: 0 };
@@ -552,13 +595,13 @@ await test("毎ラウンド0〜2個の共有ルールが無料で有効になり
   assert.equal(place(s, offer.id), s);
   // The next round draws again, from scratch.
   s.phase = "settlement";
-  s.receipts = [0, 1, 2, 3].map((id) => ({ id, base: 0, bonus: 0 }));
+  s.receipts = [0, 1, 2, 3].map((id) => ({ id, base: 0, bonus: 0, vp: 0 }));
   const before = s.drawn;
   const rounds = Array.from({ length: 6 }, () => {
     s = transition(s, { type: "continue" });
     const drawn = s.drawn;
     s.phase = "settlement";
-    s.receipts = [0, 1, 2, 3].map((id) => ({ id, base: 0, bonus: 0 }));
+    s.receipts = [0, 1, 2, 3].map((id) => ({ id, base: 0, bonus: 0, vp: 0 }));
     return drawn.join();
   });
   assert.ok(rounds.some((r) => r !== before.join()));
@@ -714,8 +757,8 @@ await test("連敗ボーナスは3位と4位だけ。2位は1位と同じく連�
     [
       [0, 0],
       [1, 0],
-      [3, 6],
-      [2, 6],
+      [3, 3],
+      [2, 3],
     ],
   );
   assert.deepEqual(
@@ -841,9 +884,9 @@ await test("下剋上は前の試合の最下位が1位で賞金2倍、ジャッ
     return finish(s, ranking, last, id).receipts;
   };
   // Player 3 was last in the last match.
-  assert.deepEqual(run("gekokujo", [3, 1, 2], 0, "♠5")[0], { id: 3, base: 32, bonus: 0 });
-  assert.deepEqual(run("gekokujo", [1, 3, 2], 0, "♠5")[0], { id: 1, base: 16, bonus: 0 });
-  assert.deepEqual(run("jackpot", [1, 3, 2], 0, "♠5")[0], { id: 1, base: 31, bonus: 0 });
+  assert.deepEqual(run("gekokujo", [3, 1, 2], 0, "♠5")[0], { id: 3, base: 32, bonus: 0, vp: 0 });
+  assert.deepEqual(run("gekokujo", [1, 3, 2], 0, "♠5")[0], { id: 1, base: 16, bonus: 0, vp: 0 });
+  assert.deepEqual(run("jackpot", [1, 3, 2], 0, "♠5")[0], { id: 1, base: 31, bonus: 0, vp: 0 });
   // The lucky suit is ♦ here.
   assert.equal(run("lucky", [1, 0, 2], 3, "♦5")[3].base, 8 + 6);
   assert.equal(run("lucky", [1, 0, 2], 3, "♠5")[3].base, 8);

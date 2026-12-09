@@ -88,7 +88,7 @@ await test("確保を終えると13枚まで補充し、確保札は手札に残
     assert.equal(p.hand.length, handSize);
     assert.ok(p.reserved.every((c) => p.hand.some((x) => x.id === c.id)));
   }
-  const deck = [...s.pool, ...s.players.flatMap((p) => p.hand)];
+  const deck = [...s.pool, ...s.burned, ...s.players.flatMap((p) => p.hand)];
   assert.equal(new Set(ids(deck)).size, 54);
   const view = playerView(s, 0);
   assert.ok(view.players.slice(1).every((p) => !p.hand.length));

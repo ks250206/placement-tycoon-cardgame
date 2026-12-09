@@ -33,6 +33,9 @@ import { gameEvents } from "./board/events.ts";
 import { seatRect } from "./board/hud.ts";
 import { play as sfx, type Cue } from "./board/sound.ts";
 import { factions } from "./economy.ts";
+import { defaultSetup } from "./game.ts";
+// The round tracker spreads the default number of rounds over the same printed strip.
+const roundStep = 868 / (defaultSetup.rounds - 1);
 import { centerBoard, seatBoard, matSize, seats } from "./board/layout.ts";
 import {
   surface,
@@ -560,8 +563,8 @@ export function mountTableau(
         c.fillRect(0, 0, w, h);
         printedFrame(c, w, h);
         text(c, "ROUND", 104, 53, 23, "#e7cf99");
-        for (let i = 0; i < 15; i++) {
-          const x = 221 + i * 62;
+        for (let i = 0; i < defaultSetup.rounds; i++) {
+          const x = 221 + i * roundStep;
           box(c, x - 24, 27, 48, 49, 8, "#243235", "#9a855b");
           text(c, i + 1, x, 54, 23, "#ebd3a1");
         }
@@ -1338,16 +1341,22 @@ export function mountTableau(
       layout.width,
       850,
     );
-    const roundX = -585 + 221 + (s.round - 1) * 62;
+    const roundX = -585 + 221 + (s.round - 1) * roundStep;
     roundMarker = new Container3D();
     dynamicRoot.addChild(roundMarker);
     coins(roundMarker, roundX, -527, 16, 37, 1);
     // The round coin hops one space along the tracker when a new round begins.
     if (lastRound && lastRound !== s.round && motion())
-      travel(roundMarker, ((s.round > lastRound ? -62 : 0) * (s.round - lastRound)) / 100, 0, 0.7, {
-        kind: "plain",
-        duration: 620,
-      });
+      travel(
+        roundMarker,
+        ((s.round > lastRound ? -roundStep : 0) * (s.round - lastRound)) / 100,
+        0,
+        0.7,
+        {
+          kind: "plain",
+          duration: 620,
+        },
+      );
     lastRound = s.round;
     playerBoards.length = 0;
     seats.forEach(([x, z], i) => {

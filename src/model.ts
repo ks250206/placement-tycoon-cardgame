@@ -113,7 +113,7 @@ export interface TableState {
   luckySuit: Suit | null;
   occupied: Record<string, number[]>;
   log: string[];
-  receipts: { id: number; base: number; bonus: number }[];
+  receipts: { id: number; base: number; bonus: number; vp: number }[];
   // Cards the market still sells: those left in the deck after the opening deal.
   stock: string[];
   // The contest card this round's match plays for.
@@ -124,10 +124,23 @@ export interface TableState {
   pool: (Card | null)[];
   match: Match | null;
   difficulty: Difficulty;
+  setup: Setup;
+}
+// The game's length and scoring, fixed when it starts.
+export interface Setup {
+  // Cards dealt before the draft, and the hand size the deal then fills up to.
+  opening: number;
+  hand: number;
+  // Whether the general point space, the one way to buy points with gold, is open.
+  generalVP: boolean;
+  // The game ends after the round in which someone reaches this many points; 0 never.
+  goal: number;
 }
 export interface Contest {
   name: string;
   prizes: number[];
+  // Points by place, from the middle rounds on.
+  vp?: number[];
   // The match winner also gains one influence with this faction.
   faction?: number;
 }
@@ -138,6 +151,8 @@ export interface GameState extends TableState {
   pool: Card[];
   // The contest cards still to come, face down.
   contests: Contest[];
+  // Cards left over once every hand is full and the two undealt cards are set aside.
+  burned: Card[];
 }
 export interface PlayerView extends TableState {
   players: (Player & { count: number })[];

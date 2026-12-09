@@ -1,22 +1,26 @@
 import type { Action, Card, LegalAction, Player, Skill, TableState } from "./model.ts";
 import { actions } from "./game.ts";
 import { cards, ranks, suits } from "./market.ts";
-import { marketOffers, strategyOffers, type StrategyOffer } from "./economy.ts";
+import {
+  generalVP,
+  marketOffers,
+  strategyOffers,
+  thresholds,
+  type StrategyOffer,
+} from "./economy.ts";
 import { forbiddenFinish, legalPlays, matchOf } from "./match.ts";
 import { lookAhead } from "./search.ts";
 import { matchPrizes } from "./matchEvents.ts";
 
 // Values chosen by seat-rotated simulation against the earlier CPU and fixed strategies.
 // Investing pays 2G a round, so it is bought while the rounds left repay its price by this
-// much. Two factions at influence 3 each open a faction point space (12G for 2VP); more
-// factions, or more influence in them, cost more points than they returned. A set worth
-// less than a 10 may be broken up to answer a play. Alliances are bought only when this
-// many rounds or fewer remain.
+// much. A set worth less than a 10 may be broken up to answer a play. Gold is worth a point
+// for about this much while rounds remain, and an influence step short of a threshold is
+// worth part of one. A sixth worker never paid for itself in simulation, so it is not bought.
 const investMargin = 6,
-  factionCount = 2,
-  factionInfluence = 3,
-  allianceRounds = 4,
-  splitBelow = 8;
+  splitBelow = 8,
+  goldPerPoint = 8,
+  stepValue = 0.45;
 
 const pass = { type: "pass" } as const;
 const deck: Card[] = [
@@ -363,8 +367,9 @@ function lookAheadMatch(s: TableState, opts: LegalAction[]): Action {
     candidates,
     (w) => match(w, sampleOptions(w)),
     (w, id) => {
-      const rank = w.receipts.findIndex((r) => r.id === id);
-      return w.receipts[rank].base + w.receipts[rank].bonus + (rank ? 0 : leadValue);
+      const rank = w.receipts.findIndex((r) => r.id === id),
+        r = w.receipts[rank];
+      return r.base + r.bonus + r.vp * goldPerPoint + (rank ? 0 : leadValue);
     },
   );
 }
@@ -534,8 +539,14 @@ function market(s: TableState, opts: LegalAction[]): Action {
   if (p.workers <= keepWorkers) return pass;
   const count = (rank: string) => p.hand.filter((c) => c.rank === rank).length;
   const worth = (c: Card) => (c.rank === "JK" ? jokerWeight : rankWeight[key(c)]);
-  const prizes = matchPrizes(s);
-  const win = prizes[0] - (prizes[1] + prizes[2] + prizes[3]) / 3 + leadValue;
+  const prizes = matchPrizes(s),
+    vp = s.contest.vp ?? [0, 0, 0, 0];
+  // Points a later contest gives count at the gold they are worth.
+  const win =
+    prizes[0] -
+    (prizes[1] + prizes[2] + prizes[3]) / 3 +
+    (vp[0] - (vp[1] + vp[2] + vp[3]) / 3) * goldPerPoint +
+    leadValue;
   const offers = new Map(marketOffers(s).map((o) => [o.id, o]));
   let best: { a: Action; net: number } | null = null;
   for (const a of opts) {
@@ -558,111 +569,57 @@ function market(s: TableState, opts: LegalAction[]): Action {
 // ---------------------------------------------------------------- strategy
 
 function strategy(s: TableState, opts: LegalAction[]): Action {
-  const p = s.players[s.active];
+  const id = s.active,
+    p = s.players[id];
   const left = s.rounds - s.round;
   const enabled = strategyOffers(s).filter(
     (o) => o.enabled && opts.some((a) => a.type === "place" && a.id === o.id),
   );
   const find = (id: string) => enabled.find((o) => o.id === id);
   const choose = (o: StrategyOffer) => ({ type: "place", id: o.id }) as const;
-  // In the last round the point spaces open only after the match. Keep a worker for each
-  // purchase the gold and the coming prize should pay for, and spend the rest on alliances
-  // and the bank.
-  if (left === 0 && s.phase === "strategy") {
-    const keep = Math.min(3, Math.floor((p.gold + 12) / 8));
-    const step = bestPoints(s, enabled);
-    if (step && p.workers > 1) return choose(step);
-    const bank = find("bank");
-    return bank && p.workers > keep ? choose(bank) : pass;
+  if (s.phase === "final") {
+    const vp = find("vp");
+    return vp ? choose(vp) : pass;
   }
-  // Before the last round: dividends first, then the factions that open point spaces.
   if (left > 0) {
     const invest = find("invest");
     if (invest && 2 * left - invest.cost >= investMargin) return choose(invest);
     // The 8 cut wins matches against players without it, but not once most rivals hold it.
     const cut = find("skill8");
-    const rivals = s.players.filter((q, i) => i !== s.active && q.skills.includes("8")).length;
+    const rivals = s.players.filter((q, i) => i !== id && q.skills.includes("8")).length;
     if (cut && left >= 4 && rivals <= 1) return choose(cut);
     // The 7 pass, handing over one card for each 7, pays back over the rounds left.
     const relay = find("skill7");
     if (relay && left >= 4) return choose(relay);
-    for (const f of factionTargets(s, p)) {
-      if (p.influence[f] >= factionInfluence) continue;
-      const o = find("support" + f) ?? find("diplomacy" + f);
-      if (o) return choose(o);
-    }
   }
-  const o = bestPoints(s, enabled) ?? find("bank");
-  return o ? choose(o) : pass;
-}
-
-// The factions to raise to influence 3. Own influence counts most, then how far rivals are
-// ahead and how many of them have started there, so that CPUs do not all crowd the same
-// support spaces in the first rounds. Contracts worth having break near ties, and each seat
-// breaks exact ties in its own order.
-function factionTargets(s: TableState, p: Player) {
-  const seat = s.players.indexOf(p),
-    others = s.players.filter((q) => q !== p);
-  const perk = [0.3, 0, 0.5, 0, 0.6];
-  return [0, 1, 2, 3, 4]
-    .map((f) => {
-      const rival = Math.max(...others.map((q) => q.influence[f]));
-      const crowd = others.filter((q) => q.influence[f] > 0).length;
-      const tie = ((f - seat * 2 + 10) % 5) * 0.05;
-      return { f, score: p.influence[f] * 2 - rival - 0.5 * crowd + perk[f] + tie };
-    })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, factionCount)
-    .map((x) => x.f);
-}
-
-// In the last rounds, one more influence that wins an alliance is worth its 2 points, like
-// any purchase. Earlier, rivals win it back and the race costs more than it scores.
-function allianceSteps(s: TableState, enabled: StrategyOffer[]) {
-  const id = s.active,
-    p = s.players[id];
-  if (s.rounds - s.round > allianceRounds) return [];
-  return [0, 1, 2, 3, 4].flatMap((f) => {
-    const owner = s.allies[f];
-    if (owner === id || p.influence[f] + 1 < 4) return [];
-    if (owner !== null && p.influence[f] + 1 <= s.players[owner].influence[f]) return [];
-    return (
-      enabled
-        .filter((o) => o.id === "support" + f || o.id === "diplomacy" + f)
-        // Taking an alliance from a rival also costs them 2 points.
-        .map((o) => ({ o, points: owner === null ? 2 : 3, space: "ally" + f }))
-    );
-  });
-}
-
-// The purchase that leads to the most points this round with the gold at hand. Each space
-// takes one purchase, and the search stops at the workers and gold left.
-function bestPoints(s: TableState, enabled: StrategyOffer[]) {
-  const p = s.players[s.active];
-  const buys = [
-    ...enabled.filter((o) => o.points).map((o) => ({ o, points: o.points!, space: o.space })),
-    ...allianceSteps(s, enabled),
-  ];
-  const spaces = [...Map.groupBy(buys, (x) => x.space).values()];
-  let best = { points: 0, cost: 0, first: undefined as StrategyOffer | undefined };
-  const picked: typeof buys = [];
-  function search(i: number, gold: number, points: number) {
-    const cost = p.gold - gold;
-    if (points > best.points || (points === best.points && points > 0 && cost < best.cost))
-      best = {
-        points,
-        cost,
-        first: picked.reduce((a, b) => (b.points > a.points ? b : a)).o,
-      };
-    if (i === spaces.length || picked.length === p.workers) return;
-    for (const x of spaces[i])
-      if (x.o.cost <= gold) {
-        picked.push(x);
-        search(i + 1, gold - x.o.cost, points + x.points);
-        picked.pop();
-      }
-    search(i + 1, gold, points);
+  // In the last round the general point space opens only after the match: keep a worker for
+  // it when the gold should pay for it.
+  const keep = s.round === s.rounds && s.setup.generalVP && p.gold >= generalVP.cost ? 1 : 0;
+  // Gold is worth points only through what it buys later, and less the more is saved.
+  const gold = left > 0 ? 1 / (goldPerPoint + Math.max(0, p.gold - 20) / 3) : 0.02;
+  let best: { o: StrategyOffer; value: number } | null = null;
+  for (const o of enabled) {
+    let value = gold * ((o.income ?? 0) - o.cost);
+    if (o.f !== undefined) value += influenceValue(s, id, o.f, left);
+    if (o.points) value += o.points;
+    if (o.id.startsWith("skill") || o.id === "invest" || o.id === "worker") continue;
+    if (!best || value > best.value) best = { o, value };
   }
-  search(0, p.gold, 0);
-  return best.first;
+  return best && best.value > 0 && p.workers > keep ? choose(best.o) : pass;
+}
+
+// Points one more influence with a faction is worth: a threshold reached, the alliance won or
+// held, and, with rounds still to come, part of the next threshold.
+function influenceValue(s: TableState, id: number, f: number, left: number) {
+  const next = s.players[id].influence[f] + 1,
+    owner = s.allies[f];
+  let value = 0;
+  if (thresholds.includes(next)) value += 1;
+  else if (left > 0 && next < Math.max(...thresholds)) value += stepValue;
+  const rival = Math.max(...s.players.map((q, i) => (i === id ? 0 : q.influence[f])));
+  if (next >= 4 && owner !== id && next > rival)
+    // Taking the alliance from a rival also costs them its points.
+    value += 2 + (owner !== null ? 0.7 : 0);
+  else if (owner === id && left > 0 && rival >= next - 1) value += 0.6;
+  return value;
 }

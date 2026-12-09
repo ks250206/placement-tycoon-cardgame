@@ -9,7 +9,16 @@ import type {
   TableState,
 } from "./model.ts";
 import { cards, dealOpening, dealRest, ranks } from "./market.ts";
-import { factions, rules, level, slots, marketOffers, strategyOffers, place } from "./economy.ts";
+import {
+  factions,
+  rules,
+  level,
+  slots,
+  marketOffers,
+  strategyOffers,
+  place,
+  score,
+} from "./economy.ts";
 import { legalPlays, matchStart, matchOf, resolvePlay } from "./match.ts";
 import { contestDeck } from "./contests.ts";
 import { drawEvent } from "./matchEvents.ts";
@@ -17,14 +26,42 @@ import { cpuAction } from "./cpu.ts";
 
 export { cpuAction };
 
+// The default game: 8 rounds of 10-card hands, with the general point space open and no
+// early end.
+export const defaultSetup = { rounds: 8, hand: 10, opening: 7, generalVP: true, goal: 0 };
+// The round that ends the game: the last one, or the first in which someone reached the goal.
+export function lastRound(s: TableState) {
+  return (
+    s.round === s.rounds ||
+    (s.setup.goal > 0 && s.players.some((_, i) => score(s, i) >= s.setup.goal))
+  );
+}
+
 export function newGame(
   seed = crypto.getRandomValues(new Uint32Array(1))[0],
-  config: { rounds?: number; sharedRules?: readonly string[]; difficulty?: string } = {},
+  config: {
+    rounds?: number;
+    sharedRules?: readonly string[];
+    difficulty?: string;
+    hand?: number;
+    generalVP?: boolean;
+    goal?: number;
+  } = {},
 ): GameState {
-  const { rounds = 15, sharedRules = [], difficulty = "normal" } = config;
+  const {
+    rounds = defaultSetup.rounds,
+    sharedRules = [],
+    difficulty = "normal",
+    hand = defaultSetup.hand,
+    generalVP = defaultSetup.generalVP,
+    goal = defaultSetup.goal,
+  } = config;
   const activeRules = sharedRules.filter((r): r is Rule => Object.hasOwn(rules, r));
   if (!Number.isInteger(rounds) || rounds < 1 || activeRules.length !== sharedRules.length)
     throw Error("未定義のルール設定");
+  // A 13-card hand opens with 9 cards, a 10-card hand with 7.
+  if (hand !== 10 && hand !== 13) throw Error("未定義の手札枚数");
+  if (!Number.isInteger(goal) || goal < 0) throw Error("未定義の終了点");
   if (difficulty !== "normal" && difficulty !== "strong") throw Error("未定義の難易度");
   const s: GameState = {
     match: null,
@@ -51,6 +88,8 @@ export function newGame(
     stock: [],
     contest: { name: "", prizes: [] },
     contests: [],
+    burned: [],
+    setup: { opening: hand === 13 ? 9 : 7, hand, generalVP, goal },
     lead: null,
     players: ["あなた", "CPU 1", "CPU 2", "CPU 3"].map((name) => ({
       name,
@@ -158,18 +197,18 @@ function advanceQueue(s: GameState) {
     dealOpening(s, () => random(s));
   }
 }
-// After the last match the point spaces open, in the order of that match's places, for the
-// workers each player kept back. With no workers left the game ends at once.
+// After the last match the general point space opens, in the order of that match's places,
+// for the workers each player kept back. Without it, or with no workers left, the game ends.
 function finalStart(s: GameState) {
   s.order = s.receipts.map((r) => r.id);
   s.players.forEach((p) => (p.passed = false));
   s.phase = "final";
   const first = s.order.find((i) => s.players[i].workers);
-  if (first === undefined) s.phase = "finished";
+  if (first === undefined || !s.setup.generalVP) s.phase = "finished";
   else s.active = first;
 }
 function nextRound(s: GameState) {
-  if (s.round === s.rounds) {
+  if (lastRound(s)) {
     finalStart(s);
     return;
   }
@@ -206,7 +245,16 @@ function nextRound(s: GameState) {
 }
 
 export function playerView(s: GameState, id: number): PlayerView {
-  const { seed: _seed, rng: _rng, pool, players, queue: _queue, contests: _contests, ...pub } = s;
+  const {
+    seed: _seed,
+    rng: _rng,
+    pool,
+    players,
+    queue: _queue,
+    contests: _contests,
+    burned: _burned,
+    ...pub
+  } = s;
   const strength = level(players[id], 4);
   return {
     ...pub,
@@ -314,7 +362,10 @@ export function actions(view: TableState): LegalAction[] {
     }
     case "settlement":
       return [
-        { type: "continue", label: s.round === s.rounds ? "最終得点配置へ" : "次のラウンドへ" },
+        {
+          type: "continue",
+          label: !lastRound(s) ? "次のラウンドへ" : s.setup.generalVP ? "最終得点配置へ" : "結果へ",
+        },
       ];
     default:
       return [];
@@ -425,7 +476,16 @@ function applyAction(state: GameState, input: unknown, actor: number): GameState
         record(s, actor, resolvePlay(s, null));
       }
       for (const r of s.receipts)
-        record(s, r.id, "順位賞金 +" + r.base + "G・連敗ボーナス +" + r.bonus + "G");
+        record(
+          s,
+          r.id,
+          "順位賞金 +" +
+            r.base +
+            "G・連敗ボーナス +" +
+            r.bonus +
+            "G" +
+            (r.vp ? "・+" + r.vp + "VP" : ""),
+        );
       break;
     }
     case "settlement":

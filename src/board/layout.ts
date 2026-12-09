@@ -12,7 +12,7 @@ import {
   skills,
   slots,
   level,
-  supportIncome,
+  thresholds,
 } from "../economy.ts";
 import { surface, paper, box, plaque, text, shadow, frame, inks, seedRandom } from "./print.ts";
 export const groups = ["経済・勝利点", "共有ルール・スキル", "派閥・外交"];
@@ -234,17 +234,18 @@ function factionTracks(
   offers: StrategyOffer[],
 ) {
   const colors = ["#314760", "#803e3c", "#345b46", "#5f4267", "#3f6263"];
-  text(c, "影響力", 485, 319, 22, "#664f31");
-  ["支援 +" + supportIncome + "G", "外交", "2 VP", "3 VP"].forEach((heading, i) =>
+  text(c, "影響力（★は +1 VP）", 485, 319, 22, "#664f31");
+  ["支援", "外交", "同盟"].forEach((heading, i) =>
     text(c, heading, 780 + i * 150, 319, 22, "#664f31"),
   );
   factions.forEach((name, f) => {
     const y = 349 + f * 75;
     plaque(c, 164, y, 227, 57, name, 25, colors[f]);
     for (let n = 0; n <= 5; n++) {
-      const x = 300 + n * 65;
-      box(c, x, y, 59, 55, 5, "#e2cfa8", "#ac8c5d");
-      text(c, n === 5 ? "5+" : n, x + 30, y + 16, 18, "#775e3c");
+      const x = 300 + n * 65,
+        mark = thresholds.includes(n);
+      box(c, x, y, 59, 55, 5, mark ? "#f0d48c" : "#e2cfa8", mark ? "#a87b2c" : "#ac8c5d");
+      text(c, (n === 5 ? "5+" : n) + (mark ? "★" : ""), x + 30, y + 16, 18, "#775e3c");
       const seats = s.players.flatMap((p, i) => (Math.min(5, p.influence[f]) === n ? [i] : []));
       seats.forEach((seat, i) =>
         addPiece(layout, x + 30 + (i - (seats.length - 1) / 2) * 12, y + 40, {
@@ -254,7 +255,7 @@ function factionTracks(
         }),
       );
     }
-    offers.slice(f * 4, f * 4 + 4).forEach((o, i) => {
+    offers.slice(f * 2, f * 2 + 2).forEach((o, i) => {
       const x = 718 + i * 150;
       tile(c, x, y, 125, 55, o.enabled ? "#f8e9c3" : "#d7c8aa");
       text(c, o.cost + " G", x + 62, y + 28, 23, "#51402d");
@@ -269,8 +270,10 @@ function factionTracks(
         !o.enabled,
       );
     });
+    const ally = s.allies[f];
+    text(c, ally === null ? "—" : "P" + (ally + 1) + " +2VP", 1080, y + 28, 22, "#51402d");
   });
-  footer(c, "同盟は影響力4以上で獲得。首位の保持中は +2 VP");
+  footer(c, "影響力2と4で +1 VP。同盟は影響力4以上の首位が持ち、保持中は +2 VP");
 }
 function drawStrategy(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout, group: number) {
   // Economy and points, then rules and skills, then four spaces for each faction.
@@ -296,9 +299,7 @@ function drawStrategy(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout
   });
   if (group === 2) {
     if (layout.portrait) {
-      ["支援 +" + supportIncome + "G", "外交", "2 VP", "3 VP"].forEach((n, i) =>
-        text(c, n, 297 + i * 126, 320, 21, "#675233"),
-      );
+      ["支援", "外交", "同盟"].forEach((n, i) => text(c, n, 297 + i * 126, 320, 21, "#675233"));
       factions.forEach((name, f) => {
         const y = 346 + f * 75;
         text(c, name, 128, y + 17, 27, "#423726");
@@ -310,7 +311,9 @@ function drawStrategy(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout
           17,
           "#665639",
         );
-        offers.slice(f * 4, f * 4 + 4).forEach((o, i) => {
+        const ally = s.allies[f];
+        text(c, ally === null ? "—" : "P" + (ally + 1), 549, y + 29, 24, "#51402d");
+        offers.slice(f * 2, f * 2 + 2).forEach((o, i) => {
           const x = 242 + i * 126;
           tile(c, x, y, 109, 59, o.enabled ? "#f8e9c3" : "#d7c8aa");
           text(c, o.cost + " G", x + 54, y + 29, 24, "#51402d");
@@ -326,7 +329,7 @@ function drawStrategy(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout
           );
         });
       });
-      footer(c, "同盟は影響力4以上、保持中は +2 VP");
+      footer(c, "影響力2と4で +1VP。同盟（4以上の首位）は +2VP");
     } else factionTracks(c, s, layout, offers);
     return;
   }
@@ -574,7 +577,11 @@ function drawResults(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout)
     if (!final)
       text(
         c,
-        "賞金 " + s.receipts[i].base + " ＋ 連敗 " + s.receipts[i].bonus,
+        "賞金 " +
+          s.receipts[i].base +
+          " ＋ 連敗 " +
+          s.receipts[i].bonus +
+          (s.receipts[i].vp ? " ・ +" + s.receipts[i].vp + "VP" : ""),
         cx,
         y + (compact ? 136 : 179),
         21,

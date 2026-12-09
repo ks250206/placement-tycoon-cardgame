@@ -690,6 +690,8 @@ await test("出せる札は手番の対局でだけ示し、選択中の札と�
   assert.deepEqual([...playableCards(view, actions(view), [])], ["♠9"]);
   // Not the player's turn: nothing is shown.
   assert.equal(playableCards(playerView(s, 1), [], []).size, 0);
+});
+
 await test("連敗ボーナスは3位と4位だけ。2位は1位と同じく連敗が途切れる", () => {
   let s = ruled([["♠K"], ["♦4"], ["♣5", "♣6"], ["♥7", "♥8"]], []);
   s.players.forEach((p) => (p.streak = 2));

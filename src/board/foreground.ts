@@ -265,19 +265,32 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
         rot = (-theta * 180) / Math.PI;
       group.rotationQuaternion.setEulerAngles(tilt, 0, rot);
       plane(group, shadowInk(), width * 0.05, -height * 0.05, -0.6, width * 1.12, height * 1.1);
-      const edged = selected || effects.length;
-      const rim = ink("rim-" + (selected ? "jade" : edged ? "gold" : "plain"), () =>
+      // On the player's turn the cards that can be played get a light rim, the rest dim.
+      const turn = s.phase === "match" && s.active === 0 && !ui.choice,
+        playable = turn && ui.playable.has(card.id),
+        dim = turn && !playable && !selected;
+      const edged = selected || playable;
+      const rim = ink("rim-" + (selected ? "jade" : playable ? "light" : "plain"), () =>
         surface(216, 300, (c, w, h) =>
-          rounded(c, w, h, selected ? "#b6f5d0" : edged ? "#ffce5b" : "#9e8054"),
+          rounded(c, w, h, selected ? "#b6f5d0" : playable ? "#f3dc98" : "#9e8054"),
         ),
       );
       const edge = new Mesh3D(cube, rim);
       edge.scale.set(width * 0.493, height * 0.491, 1.6);
       group.addChild(edge);
       plane(group, rim, 0, 0, 1.8, width + (edged ? 6 : 1), height + (edged ? 6 : 1));
-      const personal = effects.find((v) => v !== "縛り" && v !== "革命") ?? effects[0] ?? "";
-      const face = ink("hand-" + card.id + "-" + personal, () => cardFace(card, personal));
+      const face = ink("hand-" + card.id, () => cardFace(card));
       plane(group, face, 0, 0, 2.3, width, height);
+      if (dim) {
+        const shade = ink(
+          "card-dim",
+          () => surface(216, 300, (c, w, h) => rounded(c, w, h, "rgba(10,18,16,.46)")),
+          undefined,
+          true,
+        );
+        shade.depthMask = false;
+        plane(group, shade, 0, 0, 2.5, width, height);
+      }
       const lift = selected ? (m.short ? 12 : 20) : 0;
       const rest = { x, y: y - lift, z: 10 + i * 3, rot, scale: 1 };
       const entry: HandCard = {
@@ -326,26 +339,12 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
         jade.depthMask = false;
         plane(group, jade, 0, 0, -0.9, width * 1.18, height * 1.14);
       }
+      // A card that can set off an effect just twinkles, with two small glints.
       if (effects.length) {
-        const halo = ink(
-          "card-aura",
-          () =>
-            surface(248, 332, (c, w, h) => {
-              c.shadowBlur = 12;
-              c.shadowColor = "#ffca46";
-              c.lineWidth = 6;
-              box(c, 15, 15, w - 30, h - 30, 11, null, "#f9c551", 6);
-            }),
-          undefined,
-          true,
-        );
-        halo.blendMode = BLEND_MODES.ADD;
-        halo.depthMask = false;
-        plane(group, halo, 0, 0, -1, width * 1.16, height * 1.12);
         const spark = ink("spark", glitter, undefined, true);
         spark.blendMode = BLEND_MODES.ADD;
         spark.depthMask = false;
-        for (let k = 0; k < 3; k++) {
+        for (let k = 0; k < 2; k++) {
           const node = plane(group, spark, 0, 0, 3.1, 12, 12);
           stars.push({ node, k, i, width, height });
         }
@@ -515,7 +514,7 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
       );
       hits.length = 0;
       const mw = Math.min(w - 14, 650),
-        mh = Math.min(h - 14, ui.page === "menu" ? (m.short ? 252 : 322) : 428);
+        mh = Math.min(h - 14, ui.page === "menu" ? (m.short ? 300 : 380) : 428);
       const rect = { x: (w - mw) / 2, y: (h - mh) / 2, w: mw, h: mh };
       stamp(popup, "menu", rect.x, rect.y, 400, mw, mh, (c) => {
         reading = modal(c, m, s, ui, hits, rect);
@@ -608,18 +607,14 @@ export function foreground(app: Application<HTMLCanvasElement>, root: Container3
     const dynamic = stars.length > 0 && !ui.page && !reduced.matches;
     if (dynamic || reduced.matches) {
       for (const a of stars) {
-        const t = (reduced.matches ? 0.36 : now / 1150) + a.i * 0.21 + a.k * 0.31;
+        const t = (reduced.matches ? 0.3 : now / 950) + a.i * 0.37 + a.k * 0.5;
         const p = ((t % 1) + 1) % 1,
-          strength = 0.32 + 0.68 * Math.sin(Math.PI * p) ** 2;
-        const size = (a.width * 0.2 + 10) * strength;
-        // Keep two glints above the cards, where the next card in the fan cannot cover them.
-        const x = a.k === 1 ? (-0.27 + 0.67 * p) * a.width : -a.width * 0.45;
-        const y =
-          a.k === 0
-            ? a.height * 0.51 + 3 * strength
-            : a.k === 1
-              ? a.height * 0.505
-              : (0.43 - 0.65 * p) * a.height;
+          strength = Math.sin(Math.PI * p) ** 4;
+        const size = (a.width * 0.12 + 5) * (0.2 + 0.8 * strength);
+        // The glints twinkle in place on the card's left, which the next card does not cover,
+        // clear of the rank in the corner.
+        const x = -a.width * (a.k ? 0.36 : 0.2),
+          y = a.height * (a.k ? 0.04 : 0.28);
         a.node.position.set(x, y, 3.2);
         a.node.scale.set(size / 2, size / 2, 1);
       }

@@ -1,4 +1,4 @@
-import type { Action, Difficulty, GameState } from "./model.ts";
+import type { Action, Difficulty, GameState, LegalAction, Skill } from "./model.ts";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { newGame, actions, playerView, transition } from "./game.ts";
@@ -8,6 +8,25 @@ import "@fontsource/cinzel/latin-400.css";
 import "@fontsource/cinzel/latin-700.css";
 import "@fontsource/cinzel/latin-900.css";
 import "./style.css";
+
+// An on/off setting kept in the browser; it still applies for this visit if storage fails.
+function setting(key: string, fallback: boolean) {
+  try {
+    const value = localStorage.getItem("placement-tycoon:" + key);
+    return value === null ? fallback : value === "on";
+  } catch {
+    return fallback;
+  }
+}
+function keep(key: string, value: boolean) {
+  try {
+    localStorage.setItem("placement-tycoon:" + key, value ? "on" : "off");
+  } catch {
+    // The setting still applies for this visit.
+  }
+}
+// Skills the automatic loadout prefers when there are more skills than slots.
+const preference: Record<Skill, number> = { "8": 4, "7": 3, "10": 2, Q: 1 };
 
 function App() {
   const [game, setGame] = useState<GameState | null>(null),
@@ -25,6 +44,10 @@ function App() {
       return "normal";
     }
   });
+  // Pass by itself when there is nothing to play (off by default), and equip skills without
+  // asking (on by default).
+  const [autoPass, setAutoPass] = useState(() => setting("autopass", false)),
+    [autoEquip, setAutoEquip] = useState(() => setting("autoequip", true));
   const [history, setHistory] = useState<Action[]>([]),
     [paused, setPaused] = useState(false),
     [ready, setReady] = useState(false);
@@ -54,6 +77,29 @@ function App() {
       clearTimeout(timer);
     };
   }, [game, paused, fast, ready]);
+  // The player's automatic moves: a pass with nothing to play, and the fullest loadout.
+  useEffect(() => {
+    if (!ready || !game || paused || game.active !== 0) return;
+    let auto: Action | undefined;
+    if (autoPass && game.phase === "match" && !options.some((a) => a.type === "play"))
+      auto = options.find((a) => a.type === "pass");
+    if (autoEquip && game.phase === "equip") {
+      const worth = (a: Extract<LegalAction, { type: "equip" }>) =>
+        a.ids.length * 10 + a.ids.reduce((sum, id) => sum + preference[id], 0);
+      auto = options
+        .filter((a): a is Extract<LegalAction, { type: "equip" }> => a.type === "equip")
+        .sort((a, b) => worth(b) - worth(a))[0];
+    }
+    if (!auto) return;
+    const action = auto;
+    const timer = setTimeout(() => {
+      const next = transition(game, action, 0);
+      if (next === game) return;
+      setHistory((h) => [...h, action]);
+      setGame(next);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [game, options, paused, ready, autoPass, autoEquip]);
   function choose(a: Action) {
     if (!game) return;
     const next = transition(game, a, 0);
@@ -90,6 +136,20 @@ function App() {
       choose={choose}
       fast={fast}
       difficulty={difficulty}
+      autoPass={autoPass}
+      toggleAutoPass={() =>
+        setAutoPass((on) => {
+          keep("autopass", !on);
+          return !on;
+        })
+      }
+      autoEquip={autoEquip}
+      toggleAutoEquip={() =>
+        setAutoEquip((on) => {
+          keep("autoequip", !on);
+          return !on;
+        })
+      }
       toggleDifficulty={() =>
         setDifficulty((d) => {
           const next = d === "strong" ? "normal" : "strong";

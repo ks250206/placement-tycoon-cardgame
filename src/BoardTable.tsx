@@ -2,7 +2,14 @@ import type { PointerEvent } from "react";
 import type { Action, Difficulty, LegalAction, PlayerView, PlayAction, Skill } from "./model.ts";
 import type { BoardModel, Command, Page, Tableau, Target } from "./board/types.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { controls, effectHints, phases, turnName, sameSet } from "./board/presentation.ts";
+import {
+  controls,
+  effectHints,
+  phases,
+  playableCards,
+  turnName,
+  sameSet,
+} from "./board/presentation.ts";
 import { play, setSoundEnabled, soundEnabled, unlockAudio } from "./board/sound.ts";
 
 // Canvas text is painted once into textures, so the display face must be ready first.
@@ -37,6 +44,10 @@ interface Props {
   toggleFast: () => void;
   difficulty: Difficulty;
   toggleDifficulty: () => void;
+  autoPass: boolean;
+  toggleAutoPass: () => void;
+  autoEquip: boolean;
+  toggleAutoEquip: () => void;
   save: () => void;
   start: () => void;
   quit: () => void;
@@ -59,6 +70,10 @@ export default function BoardTable({
   toggleFast,
   difficulty,
   toggleDifficulty,
+  autoPass,
+  toggleAutoPass,
+  autoEquip,
+  toggleAutoEquip,
   save,
   start,
   quit,
@@ -122,6 +137,9 @@ export default function BoardTable({
         options,
         buttons: controls(game, options, selected, choice, buying),
         effects: effectHints(game, options, selected),
+        playable: playableCards(game, options, selected),
+        autoPass,
+        autoEquip,
         variants: choice ? variants.filter((a) => a.skill === choice.skill) : [],
         swaps: buying
           ? options.filter(
@@ -145,6 +163,8 @@ export default function BoardTable({
       variants,
       buying,
       inspected,
+      autoPass,
+      autoEquip,
     ],
   );
   useEffect(() => {
@@ -312,6 +332,12 @@ export default function BoardTable({
         break;
       case "difficulty":
         toggleDifficulty();
+        break;
+      case "autoPass":
+        toggleAutoPass();
+        break;
+      case "autoEquip":
+        toggleAutoEquip();
         break;
       case "flat":
         setFlat(!flat);

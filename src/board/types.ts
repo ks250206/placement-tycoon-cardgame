@@ -28,6 +28,8 @@ export type Command =
       ui:
         | "close"
         | "fast"
+        | "autoPass"
+        | "autoEquip"
         | "flat"
         | "zoom"
         | "clear"
@@ -60,6 +62,10 @@ export interface BoardModel {
   options: LegalAction[];
   buttons: Button[];
   effects: Map<string, string[]>;
+  // Hand cards that can go into a legal play with the cards already selected.
+  playable: Set<string>;
+  autoPass: boolean;
+  autoEquip: boolean;
   variants: PlayAction[];
   swaps: (Action & { type: "reserve" })[];
 }

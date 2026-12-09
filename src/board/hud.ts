@@ -691,14 +691,17 @@ export function modal(
       ["派閥・共有ルール", { ui: "menu", page: "factions" }],
       ["行動履歴", { ui: "menu", page: "log" }],
       ["CPU早送り " + (ui.fast ? "ON" : "OFF"), { ui: "fast" }],
+      ["自動パス " + (ui.autoPass ? "ON" : "OFF"), { ui: "autoPass" }],
+      ["スキル自動装備 " + (ui.autoEquip ? "ON" : "OFF"), { ui: "autoEquip" }],
       [ui.flat ? "斜め視点へ" : "真上から見る", { ui: "flat" }],
       [ui.zoom ? "全景に戻す" : "盤面を拡大", { ui: "zoom" }],
       ["効果音 " + (ui.sound ? "ON" : "OFF"), { ui: "sound" }],
       ["タイトルへ戻る", { ui: "title" }],
     ];
     const gap = 8,
+      rows = Math.ceil(items.length / 2),
       cw = (w - pad * 2 - gap) / 2,
-      ch = Math.min(49, (h - top - pad - 16) / 4 - gap * 0.75);
+      ch = Math.min(49, (h - top - pad - 16) / rows - gap * 0.75);
     items.forEach(([label, cmd], i) =>
       close(pad + (i % 2) * (cw + gap), top + Math.floor(i / 2) * (ch + gap), cw, ch, label, cmd),
     );

@@ -108,6 +108,16 @@ export function seatInfo(s: PlayerView, i: number) {
     equipped: p.equipped.map((id) => skills[id]),
   };
 }
+// The hand cards that can still go into a legal play with the cards already selected, on the
+// player's own turn in a match. With nothing that fits the selection, every playable card.
+export function playableCards(s: PlayerView, options: LegalAction[], selection: string[]) {
+  const result = new Set<string>();
+  if (s.phase !== "match" || s.active !== 0) return result;
+  const plays = options.filter((a) => a.type === "play");
+  const fitting = plays.filter((a) => selection.every((id) => a.ids.includes(id)));
+  for (const a of fitting.length ? fitting : plays) for (const id of a.ids) result.add(id);
+  return result;
+}
 // Whether playing exactly these cards would go out on a foul: the last cards, with the
 // strongest card or a joker among them.
 export function wouldFoul(s: PlayerView, selection: string[]) {

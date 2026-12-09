@@ -16,6 +16,7 @@ import {
   clearedTrick,
   controls,
   effectHints,
+  playableCards,
   seatInfo,
   sortedHand,
 } from "../src/board/presentation.ts";
@@ -668,4 +669,25 @@ await test("最強の札（2、革命中は3）やジョーカーを含む組で
     s.receipts.map((r) => r.id),
     [3, 2, 1, 0],
   );
+});
+
+await test("出せる札は手番の対局でだけ示し、選択中の札と組める札に絞る", () => {
+  let s = ruled([["♠5", "♥5", "♠9", "♠3"], ["♦7"], ["♣8"], ["♥4"]], []);
+  s = play(s, ["♠3"]);
+  for (let n = 0; n < 3; n++) s = transition(s, { type: "pass" });
+  // Leading: every card can be played.
+  let view = playerView(s, 0);
+  assert.deepEqual([...playableCards(view, actions(view), [])].sort(), ["♠5", "♠9", "♥5"].sort());
+  // With ♠5 selected, only the cards that make a play with it stay playable.
+  assert.deepEqual([...playableCards(view, actions(view), ["♠5"])].sort(), ["♠5", "♥5"].sort());
+  // On a single 7 only the 9 answers.
+  s = ruled([["♠5", "♥5", "♠9"], ["♦7", "♦K"], ["♣8"], ["♥4"]], []);
+  s.active = 1;
+  s = play(s, ["♦7"]);
+  for (let n = 0; n < 2; n++) s = transition(s, { type: "pass" });
+  view = playerView(s, 0);
+  assert.equal(view.active, 0);
+  assert.deepEqual([...playableCards(view, actions(view), [])], ["♠9"]);
+  // Not the player's turn: nothing is shown.
+  assert.equal(playableCards(playerView(s, 1), [], []).size, 0);
 });

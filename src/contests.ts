@@ -30,6 +30,12 @@ const pool: Contest[][] = [
   ],
 ];
 
+// From the second stage on, the match also scores: the winner of a middle-stage match gains a
+// point, and in the last stage the winner gains two and the runner-up one.
+export const stagePoints = [undefined, [1, 0, 0, 0], [2, 1, 0, 0]];
+// Prizes shrink now that gold no longer buys faction points.
+const prizeScale = 0.6;
+
 // One card a round: the first third of the rounds draw from the first stage, and so on.
 export function contestDeck(rounds: number, random: () => number): Contest[] {
   const stages = pool.map((cards) => {
@@ -43,6 +49,8 @@ export function contestDeck(rounds: number, random: () => number): Contest[] {
   return Array.from({ length: rounds }, (_, r) => {
     const stage = Math.min(2, Math.floor((r * 3) / rounds));
     const deck = stages[stage];
-    return deck[r % deck.length];
+    const card = { ...deck[r % deck.length] };
+    card.prizes = card.prizes.map((g) => Math.round(g * prizeScale));
+    return stagePoints[stage] ? { ...card, vp: stagePoints[stage] } : card;
   });
 }

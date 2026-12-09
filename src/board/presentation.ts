@@ -73,9 +73,11 @@ export function contestLine(s: TableState, short = false) {
   const { name, faction } = s.contest;
   // A jackpot raises the first prize.
   const prizes = matchPrizes(s);
+  // Later contests also give points by place.
+  const vp = (i: number) => (s.contest.vp?.[i] ? "+" + s.contest.vp[i] + "VP" : "");
   const gold = short
-    ? "1位 " + prizes[0] + "G"
-    : prizes.map((g, i) => i + 1 + "位" + g + "G").join("・");
+    ? "1位 " + prizes[0] + "G" + vp(0)
+    : prizes.map((g, i) => i + 1 + "位" + g + "G" + vp(i)).join("・");
   const bonus = faction === undefined ? "" : "・1位に" + factions[faction] + "+1";
   return "試合「" + name + "」 " + gold + (short ? "" : bonus);
 }

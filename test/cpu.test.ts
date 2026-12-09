@@ -105,28 +105,22 @@ function strategyTable(round: number) {
   s.active = 0;
   return s;
 }
-await test("最終盤は手持ちの金で最も多くの点を取る組み合わせから置き、同盟も点として数える", () => {
-  // The point spaces of the last round open in the final placement, after the match.
-  const s = strategyTable(15);
+await test("影響力が2や4に届く派閥と同盟を優先し、最後は一般VPを買う", () => {
+  const s = strategyTable(3);
+  const p = s.players[0];
+  p.gold = 30;
+  p.investments = 3;
+  p.skills = ["8", "7"];
+  // One more royalist influence reaches 2 and scores; the others only start a track.
+  p.influence = [1, 0, 0, 0, 0];
+  assert.deepEqual(decide(s), { type: "place", id: "support0" });
+  // Reaching 4 with the guild also wins its alliance over a rival at 3.
+  p.influence = [2, 0, 0, 3, 0];
+  s.players[1].influence[3] = 3;
+  assert.deepEqual(decide(s), { type: "place", id: "support3" });
+  // After the last match, the workers kept back buy the general point.
   s.phase = "final";
-  s.players[0].gold = 31;
-  const a = decide(s);
-  assert.deepEqual(a, { type: "place", id: "vp2" });
-  s.players[0].influence[1] = 5;
-  s.allies[1] = 0;
-  // 19G + 7G buys the same 4VP as 24G + 7G, and leaves more gold.
-  assert.deepEqual(decide(s), { type: "place", id: "fvp1-3" });
-  // With 8G, one more influence wins an alliance worth 2VP, more than 1VP for 7G.
-  const t = strategyTable(15);
-  t.players[0].gold = 8;
-  t.players[0].influence[3] = 3;
-  assert.deepEqual(decide(t), { type: "place", id: "support3" });
-  // Earlier in the game a rival would win it back, so the gold buys points instead.
-  t.round = 5;
-  t.players[0].influence = [3, 3, 0, 3, 0];
-  t.players[0].investments = 3;
-  t.players[0].skills = ["8", "7"];
-  assert.deepEqual(decide(t), { type: "place", id: "vp0" });
+  assert.deepEqual(decide(s), { type: "place", id: "vp" });
 });
 
 // A market where seat 0 holds the given opening hand. The others are dealt the low cards, so
@@ -166,14 +160,16 @@ await test("賞金の厚い試合では手札と組になる札を買い、組�
   assert.deepEqual(decide(short), { type: "pass" });
 });
 
-await test("最終ラウンドの戦略配置では、最後の賞金で得点するワーカーを残す", () => {
-  const s = strategyTable(15);
+await test("最終ラウンドの戦略配置では、一般VPを買うワーカーを1人残す", () => {
+  const s = strategyTable(8);
   s.players[0].gold = 20;
-  // 20G and a prize of about 12G pay for about four purchases; at most three workers stay.
-  s.players[0].workers = 4;
+  s.players[0].workers = 2;
   assert.deepEqual(decide(s), { type: "place", id: "bank" });
-  s.players[0].workers = 3;
+  s.players[0].workers = 1;
   assert.deepEqual(decide(s), { type: "pass" });
+  // Without the gold for it, the last worker goes to the bank.
+  s.players[0].gold = 6;
+  assert.deepEqual(decide(s), { type: "place", id: "bank" });
 });
 
 await test("8切りはほかに持っている人が1人以下のときに買い、続けて7渡しを買う", () => {
@@ -186,37 +182,26 @@ await test("8切りはほかに持っている人が1人以下のときに買い
   assert.deepEqual(decide(s), { type: "place", id: "skill7" });
 });
 
-await test("第1ラウンドの CPU は別々の派閥を支援し、ライバルが手をつけた派閥を避ける", () => {
+await test("派閥支援は1派閥1人までなので、続くCPUは空いている派閥へ置く", () => {
   let s = strategyTable(1);
-  // Investments, the 8 cut and the 7 pass are already bought, so the first placements go to
-  // factions.
+  // Investments, the 8 cut and the 7 pass are already bought, and every rule is on, so the
+  // placements go to the factions.
+  s.rules = ["run", "lock", "skip", "reverse", "sandstorm", "stop"];
   s.players.forEach((p) => {
     p.gold = 30;
     p.investments = 3;
     p.skills = ["8", "7"];
+    p.influence = [1, 1, 1, 1, 1];
   });
-  const chosen: number[] = [];
+  const chosen: string[] = [];
   for (const seat of [1, 2, 3]) {
     s.active = seat;
     const a = decide(s);
-    assert.ok(a?.type === "place" && /^(support|diplomacy)\d$/.test(a.id), JSON.stringify(a));
-    chosen.push(Number(a.id.slice(-1)));
+    assert.ok(a?.type === "place" && /^support\d$/.test(a.id), JSON.stringify(a));
+    chosen.push(a.id);
     s = transition(s, a);
   }
   assert.equal(new Set(chosen).size, 3);
-  const t = strategyTable(1);
-  t.players[1].gold = 30;
-  t.players[1].investments = 3;
-  t.players[1].skills = ["8"];
-  for (const [seat, f] of [
-    [0, 0],
-    [2, 2],
-    [3, 4],
-  ])
-    t.players[seat].influence[f] = 1;
-  t.active = 1;
-  const a = decide(t);
-  assert.ok(a?.type === "place" && !["0", "2", "4"].includes(a.id.slice(-1)), JSON.stringify(a));
 });
 
 await test("序盤は投資し、増員には金を使わない", () => {
@@ -249,7 +234,7 @@ await test("契約は銀行と配当が増える商業ギルドを優先し、�
 // Seat-rotated games against a player who only buys general points each round.
 function direct(view: PlayerView): Action | undefined {
   if (view.phase !== "strategy") return cpuAction(view);
-  const id = ["vp2", "vp1", "vp0", "bank"].find((id) =>
+  const id = ["vp", "bank"].find((id) =>
     strategyOffers(view).some((o) => o.id === id && o.enabled),
   );
   return id ? { type: "place", id } : { type: "pass" };
@@ -322,7 +307,8 @@ await test("先読みの配り直しは、見えない札を相手の枚数ど�
   assert.ok(world.players[rival].hand.some((c) => c.id === bought.id));
   const all = [...world.players.flatMap((p) => p.hand), ...world.pool].map((c) => c.id);
   assert.equal(new Set(all).size, all.length);
-  assert.equal(all.length, 54);
+  // The cards set aside after the deal stay out of the sampled world.
+  assert.equal(all.length, view.players.reduce((n, p) => n + p.count, 0) + view.pool.length);
 });
 
 await test("未定義の難易度ではゲームを始めない", () => {

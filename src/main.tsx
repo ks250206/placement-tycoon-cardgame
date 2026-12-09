@@ -114,7 +114,7 @@ function App() {
       new Blob(
         [
           JSON.stringify({
-            version: 9,
+            version: 10,
             seed: game.seed,
             difficulty: game.difficulty,
             actions: history,

@@ -1,5 +1,5 @@
 import type { GameState, Player, Rule, Skill, TableState } from "./model.ts";
-import { cards, handSize } from "./market.ts";
+import { cards } from "./market.ts";
 
 export interface StrategyOffer {
   id: string;
@@ -32,7 +32,10 @@ export const rules: Record<Rule, string> = {
   sandstorm: "砂嵐",
   stop: "4止め",
 };
-export const supportIncome = 2;
+// Influence that reaches these levels with a faction scores a point each time.
+export const thresholds = [2, 4];
+// The general point space: the one way to buy a point with gold, when the game opens it.
+export const generalVP = { cost: 10, capacity: 1 };
 export const score = (s: TableState, id: number) =>
   s.players[id].vp + 2 * s.allies.filter((a) => a === id).length;
 export const level = (p: Player, f: number) => (p.contract === f ? p.level : 0);
@@ -66,7 +69,7 @@ export function marketOffers(s: TableState) {
         stock.has(card.id) &&
         p.workers > 0 &&
         p.gold >= cost &&
-        p.hand.length < handSize &&
+        p.hand.length < s.setup.hand &&
         !p.reserved.some((c) => c.rank === card.rank),
     };
   });
@@ -108,9 +111,8 @@ export function strategyOffers(s: TableState) {
   add("bank", "銀行", 0, { capacity: 2, income: bank, category: 2 });
   add("invest", "投資", [8, 12, 16][p.investments] ?? 16, { capacity: 2 }, p.investments < 3);
   add("worker", "増員", p.totalWorkers === 5 ? 6 : 10, {}, p.totalWorkers < 7 && !p.upgrade);
-  [7, 15, 24].forEach((cost, i) =>
-    add("vp" + i, "一般VP・" + ["小", "中", "大"][i], cost, { points: i + 1 }),
-  );
+  if (s.setup.generalVP)
+    add("vp", "一般VP", generalVP.cost, { points: 1, capacity: generalVP.capacity });
   for (const [rule, cost] of [
     ["run", 2],
     ["lock", 1],
@@ -144,34 +146,31 @@ export function strategyOffers(s: TableState) {
   factions.forEach((name, f) => {
     const influence = p.influence[f],
       cost = influence < 2 ? 4 : influence < 4 ? 6 : 8;
-    // Support is paid back in part on the spot; diplomacy, open to every faction, is not.
-    add("support" + f, name + "支援", cost, { f, income: supportIncome });
+    // Support is one space a faction; diplomacy, open to every faction, costs more. Points
+    // come from the influence itself, at the thresholds, and from the alliance.
+    add("support" + f, name + "支援", cost, { f });
     add("diplomacy" + f, name + "外交", cost + 3, { f, space: "diplomacy", capacity: 2 });
-    for (const [points, price, need] of [
-      [2, 12, 3],
-      [3, 19, 5],
-    ])
-      add(
-        "fvp" + f + "-" + points,
-        name + "・" + (points === 2 ? "通常" : "上級"),
-        price,
-        { space: "fvp" + f, points },
-        influence >= need,
-      );
   });
   return offers;
 }
 
-// One more influence, taking the alliance at 4 from a holder with less. Returns the log note.
+// One more influence: a point at each threshold, and the alliance at 4 taken from a holder
+// with less. Returns the log note.
 export function gainInfluence(s: GameState, id: number, f: number) {
   const p = s.players[id],
     owner = s.allies[f];
   p.influence[f]++;
-  if (p.influence[f] >= 4 && (owner === null || p.influence[f] > s.players[owner].influence[f])) {
-    s.allies[f] = id;
-    return "・同盟獲得 +2VP" + (owner !== null ? "（" + s.players[owner].name + " −2VP）" : "");
+  let note = "";
+  if (thresholds.includes(p.influence[f])) {
+    p.vp++;
+    note += "・" + factions[f] + p.influence[f] + "到達 +1VP";
   }
-  return "";
+  if (p.influence[f] >= 4 && (owner === null || p.influence[f] > s.players[owner].influence[f])) {
+    if (owner !== id)
+      note += "・同盟獲得 +2VP" + (owner !== null ? "（" + s.players[owner].name + " −2VP）" : "");
+    s.allies[f] = id;
+  }
+  return note;
 }
 export function place(s: GameState, offer: StrategyOffer) {
   const id = s.active,

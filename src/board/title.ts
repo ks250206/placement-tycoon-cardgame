@@ -1,24 +1,25 @@
 import type { Difficulty } from "../model.ts";
 import type { Rect, TitlePage } from "./types.ts";
 import { cards } from "../market.ts";
+import { defaultSetup } from "../game.ts";
 import { button, line, sans, serif } from "./hud.ts";
 import { frame, seedRandom, shadow, surface } from "./print.ts";
 
 const rules = [
   [
     "カードを確保",
-    "配られた9枚を見て、山に残る札を買います。",
-    "手札1枚と入れ替え、後で13枚まで補充されます。",
+    "配られた" + defaultSetup.opening + "枚を見て、山に残る札を買います。",
+    "手札1枚と入れ替え、後で" + defaultSetup.hand + "枚まで補充されます。",
   ],
   [
     "ワーカーを配置",
-    "残った駒で資金や技能、勝利点を獲得します。",
-    "個人技能は装備すると対局中に使えます。",
+    "残った駒で資金や技能、派閥の影響力を獲得します。",
+    "影響力が2と4に届くたびに勝利点が入ります。",
   ],
   [
     "大富豪で対局",
     "同じ種類・枚数で、より強い札を重ねます。",
-    "順位で賞金を得て、全15ラウンドの勝利点を競います。",
+    "順位で賞金と勝利点を得て、全" + defaultSetup.rounds + "ラウンドで競います。",
   ],
 ];
 export const titleCards = [
@@ -78,7 +79,9 @@ export function titleLayout(w: number, h: number, page: TitlePage, difficulty: D
   }));
   const reading = guide
     ? ["遊び方", ...rules.flat()].join("　")
-    : "Placement Tycoon。大富豪 × ワーカープレイスメント。1人とCPU3人で全15ラウンド。CPUの強さは" +
+    : "Placement Tycoon。大富豪 × ワーカープレイスメント。1人とCPU3人で全" +
+      defaultSetup.rounds +
+      "ラウンド。CPUの強さは" +
       difficultyNames[difficulty] +
       "。";
   return {
@@ -201,7 +204,7 @@ export function titleFace(c: CanvasRenderingContext2D, m: ReturnType<typeof titl
     );
     line(
       c,
-      "1人用  ·  CPU 3人  ·  全15ラウンド",
+      "1人用  ·  CPU 3人  ·  全" + defaultSetup.rounds + "ラウンド",
       x,
       wide ? 320 : 428,
       wide ? 16 : 14,

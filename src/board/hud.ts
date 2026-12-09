@@ -1,7 +1,15 @@
 import type { PlayerView } from "../model.ts";
 import type { BoardModel, Command, Page, Rect, ScreenHit } from "./types.ts";
 import { factions, rules, score, skills } from "../economy.ts";
-import { contestLine, phases, ruleLine, turnName, hasTurn, seatInfo } from "./presentation.ts";
+import {
+  contestLine,
+  phases,
+  ruleLine,
+  turnName,
+  hasTurn,
+  seatInfo,
+  wouldFoul,
+} from "./presentation.ts";
 import { box, context2D, text } from "./print.ts";
 
 export const sans = '"Noto Sans CJK JP","Hiragino Kaku Gothic ProN","Yu Gothic",sans-serif';
@@ -434,6 +442,7 @@ function hint(s: PlayerView, ui: BoardModel): string {
       const names = [...new Set(ui.selected.flatMap((id) => ui.effects.get(id) ?? []))];
       const legal = ui.buttons.some((b) => "type" in b.command && b.command.type === "play");
       const shown = ui.selected.map((id) => (id.startsWith("joker") ? "JK" : id)).join("  ");
+      if (legal && wouldFoul(s, ui.selected)) return shown + "　⚠ 上がると反則で最下位";
       return legal
         ? shown + (names.length ? "   ✦ " + names.join("・") : "")
         : shown + "　組み合わせを選択";
@@ -496,7 +505,8 @@ const help = [
   "9枚が配られた後、ドラフトで山に残る札を確保できます。左の3から右の2へ強くなります。1枚ごとにワーカー1人と表示額のGを使い、手札の1枚を山へ戻します。",
   "13枚まで補充した後、残った駒を銀行、投資、技能、派閥、得点に配置します。派閥支援は影響力と2 Gを得ます。同盟の保持は2 VPです。",
   "毎ラウンド、共有ルールが0〜2個抽選で無料になります（ラウンドの初めに大きく表示し、売り場の★の行にも表示）。ほかのルールは戦略配置で追加購入でき、買った人が試合の親になります。",
-  "大富豪では同じ枚数・種類でより強い札を重ねます。Jを出すと場が流れるまで強弱が逆転します。ジョーカーはどの札の代わりにもなり、ペアや階段にも使えます。パスすると場が流れるまで待機します。",
+  "大富豪では同じ枚数・種類でより強い札を重ねます。Jを出すと場が流れるまで強弱が逆転します。ジョーカーはどの札の代わりにもなり、ペアや階段にも使えます。同じ数字の4枚出しはいつでも革命です。パスすると場が流れるまで待機します。",
+  "最強の札（2、革命中は3）やジョーカーを含む出し方で上がると反則上がりで、その試合は最下位になります。",
   "光る手札は効果を使える組み合わせに含まれます。個人技能は対応する数字の組だけで発動します。7渡し・10捨ては手放す札を、Qボンバーは全員に捨てさせるランクを手札から選びます。",
   "装備中の技能は上の4席に表示されます。席を押すと、所有技能や確保札も確認できます。",
   "CPUの強さはタイトルで選べます。「強い」CPUは、見えない札を何通りも配り直して先を読んで出します。",

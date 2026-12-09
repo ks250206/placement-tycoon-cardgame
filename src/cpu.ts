@@ -2,7 +2,7 @@ import type { Action, Card, LegalAction, Player, Skill, TableState } from "./mod
 import { actions } from "./game.ts";
 import { cards, ranks, suits } from "./market.ts";
 import { marketOffers, strategyOffers, type StrategyOffer } from "./economy.ts";
-import { legalPlays, matchOf } from "./match.ts";
+import { forbiddenFinish, legalPlays, matchOf } from "./match.ts";
 import { lookAhead } from "./search.ts";
 
 // Values chosen by seat-rotated simulation against the earlier CPU and fixed strategies.
@@ -158,7 +158,33 @@ function tableOf(s: TableState): Table {
   };
 }
 
+// Going out on the strongest card or a joker is a foul that ranks last. The plan below is
+// kept unless it fouls, or leaves only such cards, which could only go out on a foul; then
+// another play is taken, spending the strongest cards first.
 function match(s: TableState, opts: LegalAction[]): Action {
+  const a = plan(s, opts);
+  if (a.type !== "play") return a;
+  const m = matchOf(s),
+    p = s.players[s.active];
+  const bad = (ids: string[]) => {
+    const rest = p.hand.filter((c) => !ids.includes(c.id));
+    return rest.length
+      ? rest.every((c) => forbiddenFinish([c], m))
+      : forbiddenFinish(
+          p.hand.filter((c) => ids.includes(c.id)),
+          m,
+        );
+  };
+  if (!bad(a.ids)) return a;
+  const strongest = (ids: string[]) =>
+    p.hand.filter((c) => ids.includes(c.id) && forbiddenFinish([c], m)).length;
+  const better = opts
+    .filter((o): o is Extract<LegalAction, { type: "play" }> => o.type === "play" && !o.skill)
+    .filter((o) => !bad(o.ids))
+    .sort((x, y) => strongest(y.ids) - strongest(x.ids) || x.ids.length - y.ids.length)[0];
+  return better ? withSkill(s, better, opts, tableOf(s)) : a;
+}
+function plan(s: TableState, opts: LegalAction[]): Action {
   const m = matchOf(s),
     p = s.players[s.active],
     t = tableOf(s);
@@ -181,7 +207,7 @@ function match(s: TableState, opts: LegalAction[]): Action {
   // it suffers, 0 when the play starts no revolution.
   const revolt = (cs: Card[]) => {
     const natural = cs.filter((c) => c.rank !== "JK");
-    if (cs.length !== 4 || !natural.length || !s.rules.includes("revolution")) return 0;
+    if (cs.length !== 4 || !natural.length) return 0;
     if (natural.some((c) => c.rank !== natural[0].rank)) return 0;
     const rest = restOf(cs.map((c) => c.id)).filter((c) => c.rank !== "JK");
     const now = rest.reduce((sum, c) => sum + power(c, m.revolution), 0);
@@ -511,8 +537,7 @@ function market(s: TableState, opts: LegalAction[]): Action {
     // Swapping within one rank changes no group; otherwise the new rank may open a group and
     // the card given up may close one.
     const same = out.rank === o.card.rank;
-    // A joker is always a play of its own.
-    const grouped = o.card.rank !== "JK" && count(o.card.rank) > 0;
+    const grouped = count(o.card.rank) > 0;
     const gained = worth(o.card) + (same || grouped ? 0 : groupWeight);
     const lost =
       worth(out) + (!same && out.rank !== "JK" && count(out.rank) === 1 ? groupWeight : 0);

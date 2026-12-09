@@ -2,7 +2,7 @@ import type { Card, LegalAction, Phase, PlayerView, TableState, PlayAction } fro
 import type { BoardModel, Button, ClearingTrick, Command } from "./types.ts";
 import { factions, rules, skills, score } from "../economy.ts";
 import { ranks, suits } from "../market.ts";
-import { tableEffects } from "../match.ts";
+import { forbiddenFinish, tableEffects } from "../match.ts";
 
 export const phases = {
   market: ["I", "カードドラフト", "Card Market"],
@@ -26,6 +26,7 @@ export const effectNames = {
   reverse: "9リバース",
   sandstorm: "砂嵐",
   stop: "4止め",
+  foul: "反則上がり",
 };
 // A clearing play moves to discard immediately. Keep it visible while the stack leaves the table.
 export function clearedTrick(
@@ -93,6 +94,7 @@ export function seatInfo(s: PlayerView, i: number) {
   let state = "";
   if (hasTurn(s)) {
     if (s.active === i) state = "手番";
+    else if (s.phase === "match" && s.match?.fouls.includes(i)) state = "反則";
     else if (s.phase === "match" && rank >= 0) state = rank + 1 + "位";
     else if (passed) state = "パス";
   }
@@ -105,6 +107,16 @@ export function seatInfo(s: PlayerView, i: number) {
     count: p.count,
     equipped: p.equipped.map((id) => skills[id]),
   };
+}
+// Whether playing exactly these cards would go out on a foul: the last cards, with the
+// strongest card or a joker among them.
+export function wouldFoul(s: PlayerView, selection: string[]) {
+  const hand = s.players[0].hand;
+  if (s.phase !== "match" || !s.match || selection.length !== hand.length) return false;
+  return forbiddenFinish(
+    hand.filter((c) => selection.includes(c.id)),
+    s.match,
+  );
 }
 // Start with the engine's legal actions for the viewer. An incomplete selection can
 // glow if it can still be completed. With an exact legal selection, show its actual effects.

@@ -88,8 +88,10 @@ await test("共有と個人の割引下限、装備枠の変化、所有スキ�
   p.level = 5;
   s.shared[1] = true;
   assert.equal(strategyOffers(s).find((o) => o.id === "lock")!.cost, 1);
-  s = place(s, "revolution");
-  assert.ok(s.rules.includes("revolution"));
+  s = place(s, "run");
+  assert.ok(s.rules.includes("run"));
+  // Revolutions are always possible, so they are not for sale; buying a rule turns nothing over.
+  assert.ok(!strategyOffers(s).some((o) => o.id === "revolution"));
   matchStart(s);
   assert.equal(matchOf(s).revolution, false);
   p.skills = ["8", "7", "10", "Q"];
@@ -106,7 +108,7 @@ function table(hands: string[][]) {
     p.hand = hands[i].map(card);
     p.equipped = ["8", "7", "10", "Q"];
   });
-  s.rules = ["lock", "run", "revolution"];
+  s.rules = ["lock", "run"];
   matchStart(s);
   return s;
 }
@@ -246,7 +248,7 @@ await test("4人15試合を合法手だけで完走し、毎手54枚を保存、
     if (next.phase === "settlement" && s.phase === "match") {
       next.receipts.forEach(({ id, base, bonus }, rank) => {
         assert.equal(base, s.contest.prizes[rank]);
-        assert.equal(bonus, rank ? Math.min(8, 2 * (s.players[id].streak + 1)) : 0);
+        assert.equal(bonus, rank >= 2 ? Math.min(8, 2 * (s.players[id].streak + 1)) : 0);
         assert.equal(next.players[id].vp, s.players[id].vp);
       });
     }
@@ -577,10 +579,7 @@ await test("ジョーカーはペア・3枚・4枚の代わりになり、2枚�
   s = play(s, ["jokerI", "jokerII"]);
   assert.deepEqual(playIds(s), []);
   // Four cards with a joker start a revolution, and an 8 with a joker cuts.
-  s = ruled(
-    [["♠Q", "♥Q", "♦Q", "jokerI", "♠8", "jokerII"], ["♣3"], ["♣4"], ["♣5"]],
-    ["revolution"],
-  );
+  s = ruled([["♠Q", "♥Q", "♦Q", "jokerI", "♠8", "jokerII"], ["♣3"], ["♣4"], ["♣5"]], []);
   assert.ok(
     actions(s).some((a) => a.type === "play" && a.skill === "8" && a.ids.join() === "♠8,jokerI"),
   );
@@ -623,4 +622,76 @@ await test("縛りではジョーカーが足りないスートの代わりに�
   s = play(s, ["♠5", "♥5"]);
   s = play(s, ["♠9", "jokerI"]);
   assert.equal(matchOf(s).lock, null);
+});
+
+await test("最強の札（2、革命中は3）やジョーカーを含む組で上がると反則で最下位。反則が2人なら先の人が最下位", () => {
+  // ♠2 goes out on a foul; the others play on and P1 ends last.
+  let s = ruled([["♠2"], ["♦3"], ["♣5"], ["♥7"]], []);
+  s = play(s, ["♠2"]);
+  assert.deepEqual(matchOf(s).fouls, [0]);
+  assert.ok(matchOf(s).lastEffects.includes("foul"));
+  assert.ok(s.log.some((line) => line.includes("反則上がり")));
+  for (let n = 0; n < 3; n++) s = transition(s, { type: "pass" });
+  s = play(s, ["♦3"]);
+  s = play(s, ["♣5"]);
+  assert.equal(s.phase, "settlement");
+  assert.deepEqual(
+    s.receipts.map((r) => r.id),
+    [1, 2, 3, 0],
+  );
+  // While the order is turned over the 3 is strongest: going out on a 2 is fine, on a 3 not.
+  s = ruled([["♠2"], ["♦4"], ["♣5"], ["♥7"]], []);
+  matchOf(s).revolution = true;
+  s = play(s, ["♠2"]);
+  assert.deepEqual(matchOf(s).fouls, []);
+  assert.deepEqual(matchOf(s).ranking, [0]);
+  s = ruled([["♠3"], ["♦4"], ["♣5"], ["♥7"]], []);
+  matchOf(s).revolution = true;
+  s = play(s, ["♠3"]);
+  assert.deepEqual(matchOf(s).fouls, [0]);
+  // A joker in any play that goes out is a foul, alone or in a set.
+  s = ruled([["♠Q", "jokerI"], ["♦4"], ["♣5"], ["♥7"]], []);
+  s = play(s, ["♠Q", "jokerI"]);
+  assert.deepEqual(matchOf(s).fouls, [0]);
+  // Two fouls: the first is last.
+  s = ruled([["♠2"], ["jokerI"], ["♣5", "♣6"], ["♥7", "♥8"]], []);
+  s = play(s, ["♠2"]);
+  s = play(s, ["jokerI"]);
+  assert.deepEqual(matchOf(s).fouls, [0, 1]);
+  for (let n = 0; n < 2; n++) s = transition(s, { type: "pass" });
+  s = play(s, ["♣5"]);
+  s = play(s, ["♥7"]);
+  s = transition(s, { type: "pass" });
+  s = play(s, ["♥8"]);
+  assert.equal(s.phase, "settlement");
+  assert.deepEqual(
+    s.receipts.map((r) => r.id),
+    [3, 2, 1, 0],
+  );
+});
+
+await test("連敗ボーナスは3位と4位だけ。2位は1位と同じく連敗が途切れる", () => {
+  let s = ruled([["♠K"], ["♦4"], ["♣5", "♣6"], ["♥7", "♥8"]], []);
+  s.players.forEach((p) => (p.streak = 2));
+  s = play(s, ["♠K"]);
+  for (let n = 0; n < 3; n++) s = transition(s, { type: "pass" });
+  s = play(s, ["♦4"]);
+  s = play(s, ["♣5"]);
+  s = play(s, ["♥7"]);
+  s = transition(s, { type: "pass" });
+  s = play(s, ["♥8"]);
+  assert.equal(s.phase, "settlement");
+  assert.deepEqual(
+    s.receipts.map((r) => [r.id, r.bonus]),
+    [
+      [0, 0],
+      [1, 0],
+      [3, 6],
+      [2, 6],
+    ],
+  );
+  assert.deepEqual(
+    s.players.map((p) => p.streak),
+    [0, 0, 3, 3],
+  );
 });

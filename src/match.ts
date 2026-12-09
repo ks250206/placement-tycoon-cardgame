@@ -48,6 +48,7 @@ export function matchStart(s: GameState): void {
     revolution: false,
     direction: 1,
     cut: false,
+    fouls: [],
     ranking: [],
     discard: [],
     trickStart: 0,
@@ -60,13 +61,20 @@ export function trickCards(m: Match | null): Card[] {
   if (!m?.top) return [];
   return [...m.discard.slice(m.trickStart ?? m.discard.length), ...m.top.cards];
 }
+// Going out on the strongest card is a foul: a 2, or a 3 while the order is turned over, or
+// any play with a joker in it, of whatever size.
+export function forbiddenFinish(cards: Card[], m: Pick<Match, "revolution" | "back">) {
+  const strongest = m.revolution !== m.back ? "3" : "2";
+  return cards.some((c) => isJoker(c) || c.rank === strongest);
+}
 export function tableEffects(m: Match, rules: Rule[], cards: Card[], kind: Play["kind"]) {
   const effects: TableEffect[] = [];
   const set = kind === "set",
     rank = cards[0].rank;
   if (cards[0].id === "♠3" && loneJoker(m.top?.cards)) effects.push("counter");
   if (m.cut && set && rank === "4") effects.push("stop");
-  if (set && cards.length === 4 && rules.includes("revolution")) effects.push("revolution");
+  // Four of a kind always turns the order over: the revolution is a basic rule.
+  if (set && cards.length === 4) effects.push("revolution");
   // Only plays without jokers start a lock.
   if (
     m.top &&
@@ -171,12 +179,18 @@ function clearTable(s: GameState) {
 }
 function settle(s: GameState) {
   const m = matchOf(s);
-  // The last place goes to whoever has not finished, even if a Q bomber emptied every hand.
-  m.ranking.push([0, 1, 2, 3].find((i) => !m.ranking.includes(i))!);
+  // The last player still in comes after the finishers, even if a Q bomber emptied every hand.
+  // Fouls come after them all, the first foul last.
+  m.ranking.push(
+    [0, 1, 2, 3].find((i) => !m.ranking.includes(i) && !m.fouls.includes(i))!,
+    ...m.fouls.slice().reverse(),
+  );
   const { prizes, faction } = s.contest;
   s.receipts = m.ranking.map((id, rank) => {
     const p = s.players[id];
-    p.streak = rank ? p.streak + 1 : 0;
+    // Only 3rd and 4th place count as losses: they extend the losing streak and earn its
+    // bonus. 1st and 2nd end it.
+    p.streak = rank >= 2 ? p.streak + 1 : 0;
     const bonus = 2 * Math.min(4, p.streak);
     p.gold += prizes[rank] + bonus;
     return { id, base: prizes[rank], bonus };
@@ -196,16 +210,25 @@ export function resolvePlay(
     id = s.active,
     p = s.players[id],
     previous = m.top;
-  // Players who run out of cards finish in seat order from the one who played.
+  // Players who run out of cards finish in seat order from the one who played. A player who
+  // went out on a foul is not among them.
   const finish = (ids: number[]) => {
     for (const i of ids)
-      if (!s.players[i].hand.length && !m.ranking.includes(i) && m.ranking.length < 3)
+      if (
+        !s.players[i].hand.length &&
+        !m.ranking.includes(i) &&
+        !m.fouls.includes(i) &&
+        m.ranking.length + m.fouls.length < 3
+      )
         m.ranking.push(i);
   };
+  let fouled = false;
   let effects: TableEffect[] = [];
   if (!play) m.passed.push(id);
   else {
     effects = tableEffects(m, s.rules, play.cards, play.kind);
+    // The strength the cards were played at decides a foul, before the play turns anything.
+    const forbidden = forbiddenFinish(play.cards, m);
     if (previous) m.discard.push(...previous.cards);
     m.lastEffects = skill ? [skill, ...effects] : effects;
     m.top = play;
@@ -237,9 +260,14 @@ export function resolvePlay(
         dump(q.hand.filter((c) => c.rank === call));
         q.hand = q.hand.filter((c) => c.rank !== call);
       }
+    if (!p.hand.length && forbidden) {
+      fouled = true;
+      m.fouls.push(id);
+      m.lastEffects = [...m.lastEffects, "foul"];
+    }
     finish([id, ...seats(id, m.direction)]);
   }
-  if (m.ranking.length === 3) settle(s);
+  if (m.ranking.length + m.fouls.length === 3) settle(s);
   else {
     const next = seats(id, m.direction).filter(
       (i) => i !== m.last && s.players[i].hand.length && !m.passed.includes(i),
@@ -258,6 +286,7 @@ export function resolvePlay(
   return play
     ? play.cards.map((c) => c.id).join(" ") +
         (skill ? "・" + skills[skill] : "") +
-        (skill === "Q" && call ? "（" + call + "）" : "")
+        (skill === "Q" && call ? "（" + call + "）" : "") +
+        (fouled ? "・反則上がり（最下位）" : "")
     : "パス";
 }

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { newGame, transition, playerView, actions } from "../src/game.ts";
 import { marketOffers } from "../src/economy.ts";
-import { cards, handSize, jokerPrice, opening, wares } from "../src/market.ts";
+import { cards, handSize, opening } from "../src/market.ts";
 function start() {
   const s = newGame(1);
   s.order = [0, 1, 2, 3];
@@ -16,10 +16,11 @@ await test("開局で9枚ずつ配り、山に残った札だけを売る", () =
   assert.ok(s.players.every((p) => p.hand.length === opening));
   assert.equal(s.pool.length, 54 - 4 * opening);
   const dealt = new Set(s.players.flatMap((p) => ids(p.hand)));
-  assert.deepEqual(s.stock, ids(wares.filter((c) => !dealt.has(c.id))));
+  // Jokers are dealt but never sold.
+  assert.deepEqual(s.stock, ids(cards.filter((c) => !dealt.has(c.id))));
   const offers = marketOffers(s);
   const mine = offers.filter((o) => o.held);
-  assert.deepEqual(ids(mine).sort(), ids(s.players[0].hand).sort());
+  assert.deepEqual(ids(mine).sort(), ids(s.players[0].hand.filter((c) => c.rank !== "JK")).sort());
   assert.ok(offers.filter((o) => o.dealt).every((o) => !o.enabled));
   assert.ok(offers.filter((o) => s.stock.includes(o.id)).every((o) => o.enabled));
   // The deck stays face down: the view shows what the market sells, not the deck itself.
@@ -115,27 +116,28 @@ await test("王党派の契約は最初のK・A・2を割り引き、KとAは0G�
   assert.ok(king || two);
 });
 
-await test("山に残ったジョーカーは3Gで売り、前の試合の1位は買えない", () => {
+await test("ジョーカーは山に残っても売らず、手札から山へ戻しても売り場に並ばない", () => {
   let s = start();
-  // Make sure one joker is in the deck.
-  const owner = s.players.find((p) => p.hand.some((c) => c.id === "jokerI"));
-  if (owner) {
-    const i = owner.hand.findIndex((c) => c.id === "jokerI");
-    const swap = s.pool.findIndex((c) => c.rank !== "JK");
-    [owner.hand[i], s.pool[swap]] = [s.pool[swap], owner.hand[i]];
-    s.stock = ids(wares.filter((c) => s.pool.some((x) => x.id === c.id)));
+  // Make sure one joker is in the deck and the other in the first player's hand.
+  for (const id of ["jokerI", "jokerII"]) {
+    const owner = s.players.find((p) => p.hand.some((c) => c.id === id));
+    if (owner) {
+      const i = owner.hand.findIndex((c) => c.id === id);
+      const swap = s.pool.findIndex((c) => c.rank !== "JK");
+      [owner.hand[i], s.pool[swap]] = [s.pool[swap], owner.hand[i]];
+    }
   }
-  const joker = () => marketOffers(s).find((o) => o.id === "jokerI")!;
-  assert.equal(joker().cost, jokerPrice);
-  assert.ok(joker().enabled);
-  s.round = 2;
-  s.active = s.order[0];
-  assert.ok(joker().barred && !joker().enabled);
-  s.active = s.order[1];
-  assert.ok(joker().enabled);
-  const buyer = s.active;
-  const out = s.players[buyer].hand.find((c) => c.rank !== "JK")!.id;
-  s = transition(s, { type: "reserve", id: "jokerI", out });
-  assert.ok(s.players[buyer].hand.some((c) => c.id === "jokerI"));
-  assert.ok(!s.stock.includes("jokerI"));
+  const j = s.pool.findIndex((c) => c.id === "jokerII");
+  const k = s.players[0].hand.findIndex((c) => c.rank !== "JK");
+  [s.players[0].hand[k], s.pool[j]] = [s.pool[j], s.players[0].hand[k]];
+  s.stock = ids(cards.filter((c) => s.pool.some((x) => x.id === c.id)));
+  assert.ok(!marketOffers(s).some((o) => o.id.startsWith("joker")));
+  assert.ok(!actions(s).some((a) => a.type === "reserve" && a.id.startsWith("joker")));
+  // Giving a joker back puts it in the deck, still not for sale.
+  const buy = actions(s).find((a) => a.type === "reserve" && a.out === "jokerII")!;
+  s = transition(s, buy);
+  assert.ok(s.pool.some((c) => c.id === "jokerII"));
+  assert.ok(!s.stock.includes("jokerII"));
+  // The spade 3 answers a lone joker and costs as much as a 2.
+  assert.equal(cards.find((c) => c.id === "♠3")!.price, 3);
 });

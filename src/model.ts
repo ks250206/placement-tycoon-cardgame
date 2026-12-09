@@ -5,7 +5,7 @@ export type Suit = (typeof suits)[number];
 export type Skill = "7" | "8" | "10" | "Q";
 // Shared rules: runs, suit locks and revolutions, and the card effects every player gets
 // while the rule is on: 5 skip, 9 reverse, the three-3 sandstorm and the 4 stop of an 8 cut.
-export type Rule = "run" | "lock" | "revolution" | "skip" | "reverse" | "sandstorm" | "stop";
+export type Rule = "run" | "lock" | "skip" | "reverse" | "sandstorm" | "stop";
 // How the CPUs play a match: by plan, or by looking ahead over sampled hands.
 export type Difficulty = "normal" | "strong";
 // "back" is the 11 back every set of Js starts, for the rest of the trick.
@@ -17,7 +17,9 @@ export type TableEffect =
   | "skip"
   | "reverse"
   | "sandstorm"
-  | "stop";
+  | "stop"
+  // Going out on the strongest card or a joker: the player drops to the bottom of the match.
+  | "foul";
 export type Phase =
   | "market"
   | "contract"
@@ -54,6 +56,9 @@ export interface Match {
   direction: 1 | -1;
   // An 8 cut waiting for the others to stop it with 4s, when the 4 stop is on.
   cut: boolean;
+  // Players who went out on a forbidden card, in that order. They rank below everyone else,
+  // the first of them last.
+  fouls: number[];
   ranking: number[];
   discard: Card[];
   trickStart: number;

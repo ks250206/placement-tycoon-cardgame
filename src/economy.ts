@@ -1,5 +1,5 @@
 import type { GameState, Player, Rule, Skill, TableState } from "./model.ts";
-import { handSize, jokerPrice, wares } from "./market.ts";
+import { cards, handSize } from "./market.ts";
 
 export interface StrategyOffer {
   id: string;
@@ -27,7 +27,6 @@ export const skills: Record<Skill, string> = {
 export const rules: Record<Rule, string> = {
   run: "階段",
   lock: "縛り",
-  revolution: "革命あり",
   skip: "5スキップ",
   reverse: "9リバース",
   sandstorm: "砂嵐",
@@ -46,15 +45,13 @@ function discount(s: TableState, p: Player, category: number, cost: number) {
   // Royalist discounts may make a card free; other discounts stop at 1G.
   return Math.max(category === 0 ? 0 : 1, cost - personal - Number(s.shared[category] && !n));
 }
+// The market sells the ordinary cards left in the deck. Jokers are only ever dealt.
 export function marketOffers(s: TableState) {
   const p = s.players[s.active];
   const stock = new Set(s.stock);
-  // The winner of the last match, who places first, may not buy a joker.
-  const barred = s.round > 1 && s.order[0] === s.active;
-  return wares.map((card) => {
+  return cards.map((card) => {
     const royal = ["K", "A", "2"].includes(card.rank);
-    const price = card.rank === "JK" ? jokerPrice : card.price;
-    const cost = royal ? discount(s, p, 0, price) : price;
+    const cost = royal ? discount(s, p, 0, card.price) : card.price;
     const owner = s.players.find((q) => q.reserved.some((c) => c.id === card.id));
     return {
       id: card.id,
@@ -65,9 +62,7 @@ export function marketOffers(s: TableState) {
       held: !owner && p.hand.some((c) => c.id === card.id),
       dealt: !owner && !stock.has(card.id),
       royal,
-      barred: card.rank === "JK" && barred,
       enabled:
-        !(card.rank === "JK" && barred) &&
         stock.has(card.id) &&
         p.workers > 0 &&
         p.gold >= cost &&
@@ -119,7 +114,6 @@ export function strategyOffers(s: TableState) {
   for (const [rule, cost] of [
     ["run", 2],
     ["lock", 1],
-    ["revolution", 3],
     ["skip", 2],
     ["reverse", 2],
     ["sandstorm", 2],

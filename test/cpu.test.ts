@@ -89,13 +89,9 @@ await test("手札が弱いときだけ4枚出しで革命を起こす", () => {
     ["♣K", "♣J"],
     ["♥K", "♥J"],
   ];
-  const weak = table([["♠6", "♥6", "♣6", "♦6", "♠3", "♥4", "♣5"], ...others], [], ["revolution"]);
+  const weak = table([["♠6", "♥6", "♣6", "♦6", "♠3", "♥4", "♣5"], ...others]);
   assert.deepEqual(ids(decide(weak)), ["♠6", "♥6", "♣6", "♦6"].sort());
-  const strong = table(
-    [["♠6", "♥6", "♣6", "♦6", "♠A", "♥K", "♣Q", "♦3"], ...others],
-    [],
-    ["revolution"],
-  );
+  const strong = table([["♠6", "♥6", "♣6", "♦6", "♠A", "♥K", "♣Q", "♦3"], ...others]);
   const a = decide(strong);
   assert.ok(a?.type === "play");
   assert.notEqual(a.ids.length, 4);
@@ -328,4 +324,23 @@ await test("未定義の難易度ではゲームを始めない", () => {
   assert.throws(() => newGame(1, { difficulty: "hard" }));
   assert.equal(newGame(1).difficulty, "normal");
   assert.equal(playerView(newGame(1, { difficulty: "strong" }), 0).difficulty, "strong");
+});
+
+await test("CPUは最強の札だけが残る出し方を避け、2やジョーカーを先に使う", () => {
+  // Leading with the 4 would leave only the 2, which could only go out on a foul.
+  const s = table([
+    ["♠2", "♣4"],
+    ["♦9", "♦J"],
+    ["♣9", "♣J"],
+    ["♥9", "♥J"],
+  ]);
+  assert.deepEqual(ids(decide(s)), ["♠2"]);
+  // With a joker and a 5 left, the joker goes first.
+  const t = table([
+    ["jokerI", "♣5"],
+    ["♦9", "♦J"],
+    ["♣9", "♣J"],
+    ["♥9", "♥J"],
+  ]);
+  assert.deepEqual(ids(decide(t)), ["jokerI"]);
 });

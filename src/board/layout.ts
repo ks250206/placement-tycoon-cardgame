@@ -118,7 +118,7 @@ function target(
 }
 function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) {
   const order = ranks,
-    rows = ["♠", "♥", "♦", "♣", "★"];
+    rows = ["♠", "♥", "♦", "♣"];
   const grid = marketOffers(s),
     cw = layout.portrait ? 54 : 92,
     ch = 78,
@@ -136,12 +136,12 @@ function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) 
       "#fff0c8",
     );
   });
-  // This round's shared rules fill the joker row left of the two jokers.
+  // This round's shared rules sit in the row below the four suits. Jokers are never sold.
   const ruleY = top + 4 * (ch + 8) + ch / 2;
   text(
     c,
     "今回の共有ルール　" + ruleLine(s),
-    left + (11 * cw - 12) / 2,
+    left + (13 * cw - 6) / 2,
     ruleY - (layout.portrait ? 0 : 12),
     layout.portrait ? 24 : 30,
     "#4a3a2a",
@@ -150,19 +150,17 @@ function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) 
     text(
       c,
       "抽選で無料。戦略配置で追加購入できます",
-      left + (11 * cw - 12) / 2,
+      left + (13 * cw - 6) / 2,
       ruleY + 22,
       20,
       "#7a6444",
     );
   rows.forEach((suit, row) => {
     const y = top + row * (ch + 8),
-      ink = ["♥", "♦"].includes(suit) ? "#9b3c35" : suit === "★" ? "#5b3f8a" : "#29383a";
+      ink = ["♥", "♦"].includes(suit) ? "#9b3c35" : "#29383a";
     text(c, suit, layout.portrait ? 30 : 74, y + ch / 2, layout.portrait ? 30 : 42, ink);
     order.forEach((r, col) => {
-      // The two jokers sit under the A and the 2, the strongest end of the market.
-      const id = suit === "★" ? (col >= 11 ? (col === 11 ? "jokerI" : "jokerII") : null) : suit + r;
-      if (!id) return;
+      const id = suit + r;
       const x = left + col * cw,
         o = grid.find((o) => o.id === id)!,
         owner = s.players.findIndex((p) => p.name === o.owner);
@@ -190,8 +188,7 @@ function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) 
           seat: owner,
           size: layout.portrait ? 40 : 62,
         });
-      } else
-        text(c, suit === "★" ? "JK" : suit, x + (cw - 6) / 2, y + 27, suit === "★" ? 28 : 36, ink);
+      } else text(c, suit, x + (cw - 6) / 2, y + 27, 36, ink);
       text(
         c,
         owner >= 0
@@ -202,11 +199,7 @@ function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) 
               ? layout.portrait
                 ? "済"
                 : "配布済"
-              : o.barred
-                ? layout.portrait
-                  ? "不可"
-                  : "1位不可"
-                : o.cost + " G",
+              : o.cost + " G",
         x + (cw - 6) / 2,
         y + 60,
         layout.portrait ? 19 : 21,
@@ -218,14 +211,7 @@ function drawMarket(c: CanvasRenderingContext2D, s: PlayerView, layout: Layout) 
         y,
         cw - 6,
         ch,
-        (o.card.rank === "JK" ? "ジョーカー" + o.id.slice(5) : o.id) +
-          (o.held
-            ? " 手札"
-            : o.dealt
-              ? " 配布済"
-              : o.barred
-                ? " 前の試合の1位は確保不可"
-                : " " + o.cost + "Gで確保"),
+        o.id + (o.held ? " 手札" : o.dealt ? " 配布済" : " " + o.cost + "Gで確保"),
         { ui: "buy", id: o.id },
         !o.enabled,
       );

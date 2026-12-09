@@ -506,12 +506,14 @@ function equip(s: TableState, opts: LegalAction[]): Action {
 
 // How much each card adds to the chance of winning the match, against a 3, and how much each
 // group (a single, set or run to be played) takes from it. Fitted to 48,000 hands in matches
-// between CPUs.
+// between CPUs, with revolutions always possible and fouls on the strongest card: a 3 may turn
+// strongest and a 2 cannot end a hand, so the middle ranks are worth less than a 3 and the
+// high ones little more. Fewer groups, from pairing up the hand, matter as much as ever.
 const rankWeight = [
-    0, -0.018, -0.012, -0.005, 0.004, 0.011, 0.021, 0.036, 0.044, 0.054, 0.068, 0.083, 0.126,
+    0, -0.022, -0.025, -0.024, -0.023, -0.023, -0.023, -0.019, -0.019, -0.018, -0.002, 0.015, 0.076,
   ],
-  jokerWeight = 0.228,
-  groupWeight = -0.076;
+  jokerWeight = 0.223,
+  groupWeight = -0.078;
 // Gold a match win is worth beyond its prize: placing first next round. A market worker is
 // one fewer for the strategy phase, and the last workers are kept for it. Simulation found a
 // low worker cost (about one card a round) beat both buying more and buying nothing.
